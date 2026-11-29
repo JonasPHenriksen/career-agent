@@ -15,6 +15,7 @@ import json
 import logging
 import re
 from datetime import date
+from difflib import SequenceMatcher
 from urllib.parse import urlparse
 
 from . import db, fetch, jobs, notify, robots, settings
@@ -46,7 +47,8 @@ GONE_WORDS = re.compile(
     r"|stillingen er (?:ikke længere \w+|lukket|blevet besat)"
     r"|er ikke længere (?:aktiv|tilgængelig|ledig|slået op)|siden (?:blev ikke fundet|findes ikke|kunne ikke findes)"
     r"|jobbet er ikke længere|ansøgningsfristen er (?:udløbet|overskredet)"
-    r"|page not found|no longer (?:available|open|active)"
+    r"|page not found|no longer (?:available|open|active)|der er sket en fejl"
+    r"|(?:ansøgningsfristen )?(?:på det pågældende job )?kan være udløbet"
     r"|(?:job|position|posting|vacancy|role|requisition) (?:is |has )?(?:been )?(?:closed|filled|removed|expired)", re.I)
 _WORKDAY_JOB = re.compile(r"\.myworkdayjobs\.com$", re.I)
 # Pages built in the browser show next to nothing as text; what they carry instead (2026-11-28: 58 ads of 730 were
@@ -99,23 +101,54 @@ def _moved_away(url: str, final: str) -> bool:
 
 
 def _title_on_page(title: str | None, text: str) -> bool:
-    words = [w for w in jobs.title_key(title).split() if len(w) >= 3]
+    """Most of the title's words are on the page, spelled a little differently or not ("Maintanance" and
+    "Maintenance": job boards and employers write one title in several ways)."""
+    words = list(dict.fromkeys(w for w in jobs.title_key(title).split() if len(w) >= 3))
     if not words:
         return False
-    page = " " + " ".join(jobs.title_key(text).split()) + " "
-    return sum(f" {w} " in page for w in words) / len(words) >= 0.6
+    page = set(jobs.title_key(text).split())
+
+    def found(w: str) -> bool:
+        return w in page or (len(w) >= 6 and any(abs(len(p) - len(w)) <= 2 and SequenceMatcher(None, w, p).ratio() >= 0.85
+                                                for p in page if p[:1] == w[:1]))
+    return sum(found(w) for w in words) / len(words) >= 0.6
 
 
-def page_state(url: str, title: str | None) -> tuple[str, str]:
-    """("open" | "gone" | "unknown", what was found) for one address of an ad."""
+def page_state(url: str, title: str | None, company: str | None = None) -> tuple[str, str]:
+    """("open" | "gone" | "unknown", what was found) for one address of an ad. When the plain page doesn't tell, it
+    is opened in a real browser and judged again, and as a last step the model reads it (browser.py)."""
     if not robots.allowed(url):
         return "unknown", f"{_host(url)} asks robots not to read it"
     try:
         r = fetch.get(url)
     except fetch.FetchError as e:
         return ("gone", f"{_host(url)} says the page doesn't exist") if e.gone else ("unknown", str(e))
-    final = str(r.url)
     html = r.text if "html" in r.headers.get("content-type", "html").lower() else ""
+    state, note = _judge(url, str(r.url), html, title)
+    if state == "unknown" and note.startswith("couldn't tell"):
+        return _in_browser(url, title, company) or (state, note)
+    return state, note
+
+
+def _in_browser(url: str, title: str | None, company: str | None) -> tuple[str, str] | None:
+    """The page as a browser shows it: the rules again, then the model (at most browser.MODEL_LOOKS_PER_DAY)."""
+    from . import browser
+
+    rendered = browser.render(url)
+    if not rendered:
+        return None
+    final, html = rendered
+    state, note = _judge(url, final, html, title)
+    if state != "unknown":
+        return state, f"{note} (opened in a browser)"
+    seen = browser.look(final, html, title, company)
+    if seen and seen["state"] != "unclear":
+        return seen["state"], f"the model read {_host(final)} in a browser: {seen['reason'][:150]}"
+    return None
+
+
+def _judge(url: str, final: str, html: str, title: str | None) -> tuple[str, str]:
+    """The rules on one page: ("open" | "gone" | "unknown", why)."""
     text = fetch.html_to_text(html)[1] if html else ""
     notice = CLOSED_NOTICE.search(text)  # before the ad's data, which a closed Teamtailor ad still carries
     if notice:
@@ -128,6 +161,8 @@ def page_state(url: str, title: str | None) -> tuple[str, str]:
         return "open", f"up on {_host(final)}"
     if _WORKDAY_JOB.search(_host(final)) and "/job/" in urlparse(final).path:
         return "gone", f"the ad is no longer on {_host(final)}"  # a Workday ad page always carries the ad as data
+    if _host(final) == "jobindex.dk" and "jix_robotjob--area" in html:
+        return "open", "up on jobindex.dk"  # the board's own card for the job; an expired one says so (CLOSED_NOTICE)
     built = _next_data(html, title, _host(final)) if html else None
     if built:
         return built
@@ -171,9 +206,9 @@ def check_job(job_id: int) -> dict:
     if job["duplicate_of"]:  # a copy set aside: its original stands for it
         return check_job(job["duplicate_of"])
     addresses = _addresses(job)
-    found = [(url, *page_state(url, job["title"])) for url in addresses]
+    found = [(url, *page_state(url, job["title"], job["company_name"])) for url in addresses]
     if any(f[1] == "gone" for f in found) and not any(f[1] == "open" for f in found):
-        found += [(url, *page_state(url, job["title"])) for url in _apply_pages(job, addresses)]
+        found += [(url, *page_state(url, job["title"], job["company_name"])) for url in _apply_pages(job, addresses)]
     up = [f for f in found if f[1] == "open"]
     gone = [f for f in found if f[1] == "gone"]
     if up:

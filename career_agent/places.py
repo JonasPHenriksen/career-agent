@@ -191,10 +191,14 @@ _TOWNS: list[tuple[str, str, float, float, tuple[int, ...], tuple[str, ...]]] = 
     ("Arden", "J", 56.769, 9.861, (9510,), ()),
     ("Haverslev", "J", 56.842, 9.812, (), ()),  # in Himmerland
     ("Vojens", "J", 55.247, 9.306, (6500,), ("høgelund",)),
-    ("Paarup", "F", 55.403, 10.330, (), ()),
+    ("Engesvang", "J", 56.168, 9.357, (7442,), ()),
     ("Aarup", "F", 55.380, 9.989, (5560,), ()),
     ("Faxe", "Z", 55.255, 12.119, (4640,), ()),
 ]
+
+# Names that belong to more than one town: measured only when a postal code says which (2026-11-28: "Paarup" was
+# taken for the one at Odense, 80 km, and set a job in Pårup by Engesvang, 7442, aside as too far).
+_AMBIGUOUS = {"paarup", "pårup"}
 
 # Whole regions an ad names instead of a place: the job could be anywhere in them, so they stay unmeasured on
 # purpose (rank.py counts them as unknown) and aren't a town missing from the list (health.py).
@@ -311,7 +315,7 @@ def km_between(a: int, b: int) -> float:
 
 def _town(part: str) -> int | None:
     m = _NAME_RX.search(part)
-    if m:
+    if m and m.group(1) not in _AMBIGUOUS:
         return _BY_NAME[m.group(1)]
     code = re.search(r"\b([1-9]\d{3})\b", part)
     if code:

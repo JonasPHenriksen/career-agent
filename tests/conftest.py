@@ -300,6 +300,14 @@ def fake(tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def no_browser(monkeypatch):
+    """Tests never open a real browser (browser.py); a test of it gives render its own pages."""
+    from career_agent import browser
+
+    monkeypatch.setattr(browser, "render", lambda url: None)
+
+
+@pytest.fixture(autouse=True)
 def no_network(monkeypatch):
     """Tests never reach the internet (jobs.confirm_repeat fetches a copy's ad, for one): a test that needs a page
     gives fetch.get or fetch.ad_page its own."""
@@ -322,7 +330,7 @@ def no_ad_checks(monkeypatch):
     """Tests never look at real ads to see if they're still up; test_adcheck.py tests the looking itself."""
     from career_agent import adcheck
 
-    monkeypatch.setattr(adcheck, "page_state", lambda url, title: ("unknown", "not looked at in tests"))
+    monkeypatch.setattr(adcheck, "page_state", lambda url, title, company=None: ("unknown", "not looked at in tests"))
 
 
 @pytest.fixture(autouse=True)

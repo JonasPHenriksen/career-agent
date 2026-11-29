@@ -63,6 +63,18 @@
   {% else %}<p class="small muted">Not run yet.</p>{% endif %}
 </section>
 
+<section class="card" id="looks" style="margin-bottom:1rem">
+  <h2>Pages the model had to read</h2>
+  <p class="small muted">When the rules can't tell from a page, it is opened in a browser; if the rules still can't tell, the model reads it (at most {{ looks_cap }} a day; {{ looks_today }} today). A site that keeps showing up here can get a free rule at the next source review.</p>
+  {% if looks %}
+  <ul class="small" style="margin:0;padding-left:1.1rem">
+    {% for l in looks|reverse %}<li><a href="{{ l.url }}" target="_blank" rel="noopener noreferrer">{{ l.title or l.url }}</a>
+      <span class="pill {{ 'good' if l.state == 'open' else 'bad' if l.state == 'gone' else '' }}">{{ l.state }}</span>
+      <span class="muted">{{ l.url.split('/')[2] }} · {{ l.reason }} · {{ l.at|ago }}</span></li>{% endfor %}
+  </ul>
+  {% else %}<p class="small muted">None yet.</p>{% endif %}
+</section>
+
 <section class="card">
   <div class="card-head"><h2>Weekly check by the model</h2>
     <form method="post" action="/checks/audit/switch" class="inline"><input type="hidden" name="on" value="{{ '0' if audit_on else '1' }}"><button class="btn small ghost">{{ 'Turn it off' if audit_on else 'Turn it on' }}</button></form>

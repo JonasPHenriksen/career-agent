@@ -34,13 +34,17 @@ def test_default_is_weekly_and_off_until_a_folder_is_chosen(fake):
 def test_overwrite_keeps_one_zip_with_the_database_and_files(nextcloud, tmp_path):
     folder = nextcloud / "Backups" / "Career Agent"
     settings.update("backup", {"folder": str(folder), "mode": "overwrite"})
+    notes = config.DATA_DIR / "notes"
+    notes.mkdir(parents=True, exist_ok=True)
+    (notes / "why-the-numbers.md").write_text("Aarhus is -10.")
     backup.run()
     backup.run()
     assert _zips(folder) == ["career-agent-backup.zip"]
     assert not list(folder.glob(".*.part")), "no half-written file is left behind"
     with zipfile.ZipFile(folder / "career-agent-backup.zip") as z:
         names = set(z.namelist())
-        assert {"README.txt", "career.db", "files/cv-photo.jpg"} <= names
+        assert {"README.txt", "career.db", "files/cv-photo.jpg", "notes/why-the-numbers.md"} <= names, \
+            "personal notes kept out of git are in the backup"
         z.extract("career.db", tmp_path / "restored")
     copy = sqlite3.connect(tmp_path / "restored" / "career.db")
     stored = copy.execute("SELECT value FROM settings WHERE key = 'profile'").fetchone()[0]

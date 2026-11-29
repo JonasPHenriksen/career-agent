@@ -332,10 +332,13 @@ def _is_html(resp: httpx2.Response) -> bool:
 def ad_page(url: str) -> httpx2.Response:
     """Fetch the page that holds the full ad: follows a job board's teaser page on to the real ad (at most two
     hops). If following fails or gives less text, the page we started from is returned. The caller keeps its own
-    URL; only the text comes from here."""
+    URL; only the text comes from here. `.board_place` is the place a page on the way named (board_location)."""
     best = cur = get(url)  # a failure on the first page is a real failure and is raised
     best_len = len(html_to_text(best.text)[1]) if _is_html(best) else 0
     seen = {url, str(best.url)}
+    # The job board's page often names the place outside the ad (Jobindex's card), and the page the ad itself is on
+    # often doesn't: keep the first place found on the way (2026-11-28: following on to the employer lost it).
+    place = board_location(cur.text) if _is_html(cur) else ""
     for _ in range(_MAX_HOPS):
         if not _is_html(cur):
             break
@@ -351,7 +354,9 @@ def ad_page(url: str) -> httpx2.Response:
         seen.add(str(cur.url))
         if not _is_html(cur):
             break
+        place = place or board_location(cur.text)
         n = len(html_to_text(cur.text)[1])
         if n > best_len:
             best, best_len = cur, n
+    best.board_place = place
     return best

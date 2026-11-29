@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse,
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import (adcheck, backup, brand, collect, companies, compare, config, cvdata, cvrender, db, emails, exporter, history, ingest, insights, jobkinds, jobs, keychain, knowledge, llm, mailer,
+from .. import (adcheck, backup, brand, browser, collect, companies, compare, config, cvdata, cvrender, db, emails, exporter, history, ingest, insights, jobkinds, jobs, keychain, knowledge, llm, mailer,
                 profile, rank, redo, retrieval, review, settings, sources, tasks, todos, tracker, voice, watch, writer)
 from . import helpers
 from .. import health as data_health  # the app's own /health endpoint is named health
@@ -271,7 +271,9 @@ def checks_page(request: Request):
                   proof=data_health.proof_result(), proof_sum=data_health.proof_totals(), proof_busy=bool(tasks.active("proof")),
                   proof_n={"screened": data_health.PROOF_SCREENED, "repeats": data_health.PROOF_REPEATS,
                            "miss": data_health.PROOF_MISS},
-                  backlog=db.scalar("SELECT COUNT(*) FROM tasks WHERE ref = 'backlog' AND status IN ('queued', 'running')") or 0)
+                  backlog=db.scalar("SELECT COUNT(*) FROM tasks WHERE ref = 'backlog' AND status IN ('queued', 'running')") or 0,
+                  looks=(settings.get("state").get("page_looks") or [])[-15:], looks_today=browser.looks_today(),
+                  looks_cap=browser.MODEL_LOOKS_PER_DAY)
 
 
 @app.post("/checks/proof")

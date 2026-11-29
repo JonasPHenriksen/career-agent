@@ -291,7 +291,7 @@ def parse(job_id: int, use_text: bool = False) -> dict:
             html = resp.text
             jp = fetch.jobposting_jsonld(html)
             jsonld = fetch.compact_jobposting(jp) if jp else None
-            board = fetch.board_location(html)
+            board = getattr(resp, "board_place", "") or fetch.board_location(html)
             page_title, page_text = fetch.html_to_text(html)
             if len(page_text) > len(text) or not text:
                 text = page_text
@@ -304,6 +304,15 @@ def parse(job_id: int, use_text: bool = False) -> dict:
             if not text:
                 db.update("jobs", job_id, {"parse_status": "error", "parse_error": str(e)})
                 raise
+    if not use_text and job["url"] and len(text) < MIN_AD_CHARS and len((jsonld or {}).get("description") or "") < MIN_AD_CHARS:
+        from . import browser
+
+        rendered = browser.render(final_url or job["url"])  # a page built in the browser: read it as one shows it
+        if rendered:
+            shown_title, shown = fetch.html_to_text(rendered[1])
+            if len(shown) > len(text):
+                text, page_title = shown, shown_title or page_title
+            board = board or fetch.board_location(rendered[1])
     if not text and not jsonld:
         msg = "No text found on the page (it may need JavaScript). Paste the ad text instead."
         db.update("jobs", job_id, {"parse_status": "error", "parse_error": msg})

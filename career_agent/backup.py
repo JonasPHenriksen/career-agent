@@ -28,7 +28,7 @@ _DATED = re.compile(rf"^{re.escape(PREFIX)}-\d{{4}}-\d{{2}}-\d{{2}}_\d{{4}}\.zip
 RESTORE_NOTE = """Career Agent backup, made {when}.
 
 What's in it: career.db (your career database, jobs, applications and settings), files/ (documents you uploaded,
-your CV photo) and exports/ (PDFs and Word files the app made). Passwords and API keys are in the macOS Keychain
+your CV photo), exports/ (PDFs and Word files the app made) and notes/ (your personal notes). Passwords and API keys are in the macOS Keychain
 and are not in this backup.
 
 To restore: stop the app (./agent stop). In the app's data folder, move career.db, career.db-wal and career.db-shm
@@ -81,7 +81,8 @@ def _short(path: Path) -> str:
 
 
 def write_zip(target: Path) -> dict:
-    """Write the backup zip to `target`: the database, your files and exports."""
+    """Write the backup zip to `target`: the database, your files and exports, and your notes (data/notes: personal
+    notes kept out of git, such as why the ranking numbers are what they are)."""
     counts = {"files": 0}
     with tempfile.TemporaryDirectory() as tmp:
         snap = Path(tmp) / "career.db"
@@ -93,7 +94,8 @@ def write_zip(target: Path) -> dict:
         with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("README.txt", RESTORE_NOTE.format(when=datetime.now().strftime("%-d %B %Y, %H:%M")))
             z.write(snap, "career.db")
-            for base, name in ((config.FILES_DIR, "files"), (config.EXPORTS_DIR, "exports")):
+            for base, name in ((config.FILES_DIR, "files"), (config.EXPORTS_DIR, "exports"),
+                               (config.DATA_DIR / "notes", "notes")):
                 if not base.is_dir():
                     continue
                 for p in sorted(base.rglob("*")):

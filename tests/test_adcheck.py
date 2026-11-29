@@ -84,7 +84,7 @@ def _job(url="https://jobbank.dk/job/1/x", **extra) -> int:
 
 def test_a_job_is_gone_only_when_no_copy_is_up(fake, monkeypatch):
     states = {}
-    monkeypatch.setattr(adcheck, "page_state", lambda url, title: states[url])
+    monkeypatch.setattr(adcheck, "page_state", lambda url, title, company=None: states[url])
     job = _job()
     copy = _job("https://nordvik.example/job/1", duplicate_of=job, status="filtered")
     states.update({"https://jobbank.dk/job/1/x": ("gone", "jobbank.dk says the page doesn't exist"),
@@ -105,7 +105,7 @@ def test_an_expired_board_copy_is_not_gone_while_the_page_you_apply_on_is_up(fak
     board, form = "https://www.jobindex.dk/vis-job/h1234567", "https://app.jobmatch.example/abc?client=jobindex"
     states = {board: ("gone", 'jobindex.dk says "Annoncen er udløbet"'), form: ("open", "up on app.jobmatch.example")}
     asked = []
-    monkeypatch.setattr(adcheck, "page_state", lambda url, title: asked.append(url) or states[url])
+    monkeypatch.setattr(adcheck, "page_state", lambda url, title, company=None: asked.append(url) or states[url])
     job = _job(board, apply_url=form, status="shortlisted")
     assert adcheck.check_job(job) == {"state": "open", "note": "up on app.jobmatch.example (gone from jobindex.dk)"}
     assert db.q1("SELECT gone_at FROM jobs WHERE id = ?", (job,))["gone_at"] is None
@@ -117,7 +117,7 @@ def test_an_expired_board_copy_is_not_gone_while_the_page_you_apply_on_is_up(fak
 
 
 def test_writing_stops_before_any_model_call_when_the_ad_is_gone(fake, monkeypatch):
-    monkeypatch.setattr(adcheck, "page_state", lambda url, title: ("gone", "jobbank.dk says the page doesn't exist"))
+    monkeypatch.setattr(adcheck, "page_state", lambda url, title, company=None: ("gone", "jobbank.dk says the page doesn't exist"))
     db.insert("facts", {"category": "skill", "title": "Python", "created_at": db.now()})
     job = _job()
     app_id = jobs.create_application(job, draft=False)
@@ -126,7 +126,7 @@ def test_writing_stops_before_any_model_call_when_the_ad_is_gone(fake, monkeypat
     assert len(fake.calls) == calls and db.q1("SELECT status, letter FROM applications WHERE id = ?", (app_id,)) == \
         {"status": "draft", "letter": None}
 
-    monkeypatch.setattr(adcheck, "page_state", lambda url, title: ("open", "up on jobbank.dk"))
+    monkeypatch.setattr(adcheck, "page_state", lambda url, title, company=None: ("open", "up on jobbank.dk"))
     db.update("jobs", job, {"checked_at": db.now()})
     assert adcheck.still_up(job), "found gone earlier: looked at again before writing, and it's back"
 
@@ -134,7 +134,7 @@ def test_writing_stops_before_any_model_call_when_the_ad_is_gone(fake, monkeypat
 def test_auto_drafting_skips_a_gone_ad_and_takes_the_next(fake, monkeypatch):
     settings.update("automation", {"auto_draft": True, "auto_draft_daily_cap": 1})
     gone, up = _job("https://a.example/job/1", fit_score=90), _job("https://b.example/job/2", fit_score=85)
-    monkeypatch.setattr(adcheck, "page_state", lambda url, title: ("gone", "x") if "a.example" in url else ("open", "y"))
+    monkeypatch.setattr(adcheck, "page_state", lambda url, title, company=None: ("gone", "x") if "a.example" in url else ("open", "y"))
     assert jobs.draft_best() == [up]
     assert db.q1("SELECT gone_at FROM jobs WHERE id = ?", (gone,))["gone_at"]
 
@@ -142,7 +142,7 @@ def test_auto_drafting_skips_a_gone_ad_and_takes_the_next(fake, monkeypatch):
 def test_a_limit_of_0_writes_no_drafts(fake, monkeypatch):
     settings.update("automation", {"auto_draft": True, "auto_draft_daily_cap": 0})
     _job("https://b.example/job/2", fit_score=95)
-    monkeypatch.setattr(adcheck, "page_state", lambda url, title: ("open", "y"))
+    monkeypatch.setattr(adcheck, "page_state", lambda url, title, company=None: ("open", "y"))
     assert jobs.draft_best() == [] and not db.q1("SELECT 1 FROM applications"), "a limit of 0 is 0, not the default 5"
     settings.update("automation", {"auto_draft_daily_cap": 1})
     assert len(jobs.draft_best()) == 1
@@ -190,7 +190,7 @@ def test_a_gone_ad_leaves_the_inbox_and_shows_where_you_work(fake):
 
     c.post(f"/jobs/{job}/still-open", follow_redirects=False)
     assert "This job ad is gone." not in c.get(f"/applications/{app_id}?tab=letter").text
-    adcheck.page_state = lambda url, title: ("gone", "still gone")  # the autouse fixture puts it back
+    adcheck.page_state = lambda url, title, company=None: ("gone", "still gone")  # the autouse fixture puts it back
     adcheck.check_job(job)
     assert db.q1("SELECT gone_at FROM jobs WHERE id = ?", (job,))["gone_at"] is None, "your word stands"
 
@@ -247,7 +247,7 @@ def test_auto_drafting_leaves_an_ad_up_for_months_for_you_to_ask_about_first(fak
     from datetime import timedelta
 
     settings.update("automation", {"auto_draft": True, "auto_draft_daily_cap": 2})
-    monkeypatch.setattr(adcheck, "page_state", lambda url, title: ("open", "up"))
+    monkeypatch.setattr(adcheck, "page_state", lambda url, title, company=None: ("open", "up"))
     old = _job("https://a.example/job/1", fit_score=95, posted_at=(date.today() - timedelta(days=200)).isoformat())
     dated = _job("https://a.example/job/2", fit_score=90, posted_at=(date.today() - timedelta(days=200)).isoformat(),
                  deadline=(date.today() + timedelta(days=10)).isoformat())
@@ -271,3 +271,18 @@ def test_pages_built_in_the_browser_tell_from_their_data_or_title(pages):
     assert state("https://jobnet.example/c") == "gone"
     assert state("https://hr.example/d") == "open", "the job is named in the page title"
     assert state("https://jobs.example/e") == "gone", "an error page"
+
+
+def test_a_title_written_another_way_and_a_jobindex_card_count_as_up(pages):
+    pages["https://jobs.example/m"] = ("https://jobs.example/m", "<h1>Maintenance Technician</h1><p>" + "Vi søger. " * 30 + "</p>")
+    assert real_page_state("https://jobs.example/m", "Maintanance Technician (Vedligeholdelsestekniker)")[0] == "open", \
+        "a typo and an extra word"
+    card = ('<h4>Bliv PLM-implementeringskonsulent over for industrien hos NTI A/S</h4>'
+            '<span class="jix_robotjob--area">Aarhus C</span><p>Vil du arbejde med PLM?</p>')
+    pages["https://www.jobindex.dk/vis-job/r1"] = ("https://www.jobindex.dk/vis-job/r1", card)
+    assert real_page_state("https://www.jobindex.dk/vis-job/r1", "PLM-implementeringskonsulent (Autodesk Fusion Manage PLM)")[0] == "open"
+    pages["https://www.jobindex.dk/vis-job/r2"] = ("https://www.jobindex.dk/vis-job/r2", card + "<p>Annoncen er udløbet!</p>")
+    assert real_page_state("https://www.jobindex.dk/vis-job/r2", "PLM-implementeringskonsulent")[0] == "gone"
+    pages["https://jobs.example/bdo"] = ("https://jobs.example/bdo", "<p>Vi beklager, der er sket en fejl... Ansøgningsfristen "
+                                         "på det pågældende job kan være udløbet eller linket kan være i stykker..</p>")
+    assert real_page_state("https://jobs.example/bdo", "Konsulent til Governance, Risk & Compliance")[0] == "gone"

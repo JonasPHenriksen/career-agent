@@ -105,3 +105,11 @@ def test_a_gone_ad_is_marked_gone_and_its_stored_text_is_never_read(fake, monkey
     assert job["gone_at"] and job["parse_status"] == "error" and job["fit_score"] is None
     assert not [c for c in fake.calls if c[2] is jobs.PARSE_SCHEMA], "the old feed text is not read"
     assert jobs.needs_text(job) is None, "a gone ad doesn't ask you to paste it"
+
+
+def test_a_name_two_towns_share_is_measured_only_by_its_postal_code():
+    from career_agent import places
+
+    assert places.reach("Paarup", "Horsens", 50) is None, "Pårup by Engesvang or Paarup by Odense: can't tell"
+    assert places.reach("Paarup, DK, 7442", "Horsens", 50)["town"] == "Engesvang"
+    assert places.reach("Paarup, 5210 Odense NV", "Horsens", 50)["town"] == "Odense"
