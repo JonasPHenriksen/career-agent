@@ -64,7 +64,10 @@ def render(url: str) -> tuple[str, str] | None:
                         page.wait_for_load_state("networkidle", timeout=SETTLE_MS)
                     except Exception:  # noqa: BLE001 - a page that keeps loading still shows what it has
                         pass
-                    return page.url, page.content() + "".join(_frames(page))
+                    texts = _frame_texts(page)
+                    if texts:  # into the page itself, where its text is read from (fetch.html_to_text)
+                        page.evaluate(_INJECT, texts)
+                    return page.url, page.content()
                 finally:
                     b.close()
         except Exception as e:  # noqa: BLE001 - a page that won't open in the browser stays unclear
@@ -75,17 +78,25 @@ def render(url: str) -> tuple[str, str] | None:
 _NOT_CONTENT = ("recaptcha", "cookiebot", "consent", "googletagmanager", "doubleclick", "about:blank")
 
 
-def _frames(page) -> list[str]:
-    """The pages embedded in the page: many career sites show the ad in a frame from their recruitment system
-    (Au2mate's ads come from recruit.hr-on.com), which the page's own HTML doesn't contain (2026-11-29)."""
+_INJECT = """texts => {
+  const host = document.querySelector('main') || document.querySelector('article') || document.body;
+  for (const text of texts) { const d = document.createElement('div'); d.setAttribute('data-frame', ''); d.innerText = text; host.appendChild(d); }
+}"""
+
+
+def _frame_texts(page) -> list[str]:
+    """The text of the pages embedded in the page: many career sites show the ad in a frame from their recruitment
+    system (Au2mate's ads come from recruit.hr-on.com), which the page's own HTML doesn't contain (2026-11-29)."""
     out = []
     for f in page.frames[1:]:
         if not f.url.startswith("http") or any(n in f.url for n in _NOT_CONTENT):
             continue
         try:
-            out.append(f"<section data-frame=\"{f.url[:200]}\">{f.content()}</section>")
-        except Exception:  # noqa: BLE001 - a frame that went away while reading
+            text = f.inner_text("body", timeout=3000).strip()
+        except Exception:  # noqa: BLE001 - a frame that went away or has no body
             continue
+        if len(text) > 200:
+            out.append(text)
     return out
 
 
