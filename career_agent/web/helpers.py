@@ -86,6 +86,17 @@ def score_class(score) -> str:
     return "score-high" if s >= 80 else "score-good" if s >= 65 else "score-mid" if s >= 50 else "score-low"
 
 
+def rank_class(score) -> str:
+    """A rank's colour, on the rank's own bands (rank.STRONG_FROM and the rest), not the fit's."""
+    from .. import rank
+
+    if score is None:
+        return "score-none"
+    s = int(score)
+    return ("score-high" if s >= rank.STRONG_FROM else "score-good" if s >= rank.GOOD_FROM
+            else "score-mid" if s >= rank.STRETCH_FROM else "score-low")
+
+
 def md(text: str | None) -> Markup:
     """Render Markdown from the model safely: raw HTML is escaped first."""
     if not text:
@@ -147,7 +158,7 @@ def highlight_claims(text: str | None, claims: list[dict] | None, where: str = "
 def install(env) -> None:
     env.filters.update({
         "local_dt": local_dt, "local_date": local_date, "ago": ago, "nice_date": nice_date,
-        "days_until": days_until, "deadline_text": deadline_text, "score_class": score_class, "md": md,
+        "days_until": days_until, "deadline_text": deadline_text, "score_class": score_class, "rank_class": rank_class, "md": md,
         "md_inline": md_inline,
         "paras": paras, "days_since": days_since, "duration": duration, "jload": db.jload,
     })

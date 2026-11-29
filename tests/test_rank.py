@@ -316,7 +316,7 @@ def test_every_job_shows_one_number_its_rank_with_the_fit_on_hover(fake):
                size="very_large", details=main, deadline=(date.today() + timedelta(days=3)).isoformat())
     db.update("jobs", sap, {"fit": '{"score": 78, "verdict": "good", "summary": "A good fit."}'})
     app_id = db.insert("applications", {"job_id": sap, "status": "draft", "letter": "Kære Nordvik", "created_at": db.now()})
-    badge = ('<span class="score score-good" title="Ranked 66 in your list: fit 78, −12 Aalborg, 132 km (main workplace) '
+    badge = ('<span class="score score-high" title="Ranked 66 in your list: fit 78, −12 Aalborg, 132 km (main workplace) '
              '(hybrid)">66</span>')
     c = TestClient(app)
     today = c.get("/").text
@@ -326,8 +326,20 @@ def test_every_job_shows_one_number_its_rank_with_the_fit_on_hover(fake):
     assert badge in c.get(f"/applications/{app_id}").text
     job = c.get(f"/jobs/{sap}").text
     assert "Ranked 66 in your list: fit 78, −12 Aalborg, 132 km (main workplace) (hybrid)." in job
-    assert badge.replace('score-good"', 'score-good big"') in job, "the fit card shows the rank too"
+    assert badge.replace('score-high"', 'score-high big"') in job, "the fit card shows the rank too"
     assert ">78</span>" not in job, "no fit badge anywhere"
+
+
+def test_a_rank_is_coloured_on_its_own_bands_and_a_fit_keeps_its_own():
+    from career_agent.web.helpers import rank_class, score_class
+
+    # A rank starts at the fit and only goes down: green from 60, blue from 50, orange from 40, grey below.
+    assert [rank_class(s) for s in (73, 60, 59, 50, 49, 40, 39, 0)] == [
+        "score-high", "score-high", "score-good", "score-good", "score-mid", "score-mid", "score-low", "score-low"]
+    assert rank_class(None) == "score-none"
+    # The fit (and the voice match) keep 80/65/50.
+    assert [score_class(s) for s in (80, 79, 65, 64, 50, 49)] == [
+        "score-high", "score-good", "score-good", "score-mid", "score-mid", "score-low"]
 
 
 def test_an_ad_up_for_months_without_a_deadline_says_to_ask_first(fake):

@@ -147,6 +147,11 @@ def urgency(r: dict, today: date | None = None) -> dict:
 _GROUP = {"dated": 0, "rolling": 0, "stale": 1, "open": 2, "gone": 3}
 POOR_BELOW = 50  # ranked lower than this, a job isn't worth hurrying for: it goes after the rest
 
+# A rank badge's colour (web/helpers.rank_class): green from STRONG_FROM (apply), blue from GOOD_FROM (worth a letter),
+# orange from STRETCH_FROM (a stretch, mostly mid-level jobs), grey below. Not the fit's 80/65/50: a rank starts at the
+# fit and only goes down, so the best jobs rank 60-75 and a fit-scale green would never show.
+STRONG_FROM, GOOD_FROM, STRETCH_FROM = 60, 50, 40
+
 
 def urgent_first(rows: list[dict]) -> list[dict]:
     """Soonest due first (a rolling job counts as due a week after it was posted); then ads posted long ago

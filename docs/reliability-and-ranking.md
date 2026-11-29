@@ -77,6 +77,10 @@ last in "most urgent"), `health.PROOF_MISS` (55: a screened-out job worth readin
 (`jobs.too_far`): beyond the distance limit, a main workplace beyond it, abroad, and unknown work mode counting as on
 site. A rank never goes below 0.
 
+A rank badge has its own colours (`rank.STRONG_FROM` and the rest): green from 60 (apply), blue from 50 (worth a
+letter), orange from 40 (a stretch, mostly mid-level jobs), grey below. The fit's 80/65/50 don't fit a rank: it starts
+at the fit and only goes down, so the best jobs rank 60–75 and a fit-scale green would never show.
+
 ## Changing the numbers
 
 1. **Find the right numbers by choosing between pairs.** Ask Claude Code to show pairs of made-up jobs that differ in

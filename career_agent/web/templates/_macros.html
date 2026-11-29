@@ -3,11 +3,11 @@
 {%- endmacro %}
 
 {# A job's one number everywhere: its rank (the fit less distance, kind of job and deal-breakers, rank.py). The
-   fit it starts from shows on hover. #}
+   fit it starts from shows on hover. Coloured on the rank's own bands (60/50/40), not the fit's. #}
 {% macro ranked(j, big=False) -%}
 {%- set r = j.rank or {} -%}
 {%- if r.get('score') is not none -%}
-<span class="score {{ r.score|score_class }}{{ ' big' if big }}" title="Ranked {{ r.score }} in your list: fit {{ j.fit_score }}{% for n, why in r.points %}, −{{ n }} {{ why }}{% else %}, nothing taken off{% endfor %}">{{ r.score }}</span>
+<span class="score {{ r.score|rank_class }}{{ ' big' if big }}" title="Ranked {{ r.score }} in your list: fit {{ j.fit_score }}{% for n, why in r.points %}, −{{ n }} {{ why }}{% else %}, nothing taken off{% endfor %}">{{ r.score }}</span>
 {%- else -%}{{ score(j.fit_score, big) }}{%- endif -%}
 {%- endmacro %}
 
