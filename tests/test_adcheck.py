@@ -55,6 +55,11 @@ def test_what_a_gone_ad_looks_like(pages):
     pages[teamtailor] = (teamtailor, closed)
     assert real_page_state(teamtailor, title) == \
         ("gone", 'careers.nordvik.example says "jobopslag er ikke længere aktivt"'), "the ad's data stays on a closed ad"
+    renewed = "https://jobbank.dk/job/2356425/nordvik-as/associate-software-engineer"
+    pages[renewed] = (renewed, AD.replace("<body>", "<body>" + ld % "2099-01-01" + "<p>OBS: Denne stilling er udløbet, "
+                                          "og vi søger ikke lige nu. Sådan her ville det normale jobopslag starte:</p>"))
+    assert real_page_state(renewed, title) == ("gone", 'jobbank.dk says "stilling er udløbet"'), \
+        "the employer's own note wins over a board that keeps renewing the ad"
 
     pages["https://www.jobindex.dk/vis-job/r1234567"] = ("https://www.jobindex.dk/jobsoegning", "<html>Jobs</html>")
     assert real_page_state("https://www.jobindex.dk/vis-job/r1234567", title)[0] == "gone", "sent on to the job list"
@@ -73,6 +78,9 @@ def test_what_a_gone_ad_looks_like(pages):
     later = AD.replace("Vi lukker opslaget", "Når ansøgningsfristen er udløbet, holder vi samtaler. Vi lukker opslaget")
     pages["https://b.example/job/5"] = ("https://b.example/job/5", later)
     assert real_page_state("https://b.example/job/5", title)[0] == "open", "the ad's own words about its deadline"
+    pages["https://b.example/job/6"] = ("https://b.example/job/6", AD.replace(
+        "Vi lukker opslaget", "Når ansøgningsfristen for stillingen er udløbet, ringer vi. Vi lukker opslaget"))
+    assert real_page_state("https://b.example/job/6", title)[0] == "open", "the deadline for the position, not the position"
     pages["https://b.example/job/4"] = ("https://b.example/job/4", "<html><div id='app'></div></html>")
     assert real_page_state("https://b.example/job/4", title)[0] == "unknown", "built in the browser: can't tell"
 
