@@ -69,3 +69,27 @@ def test_reading_an_ad_built_in_the_browser_uses_what_the_browser_shows(fake, mo
     reading = next(u for _, u, schema in fake.calls if schema is jobs.PARSE_SCHEMA)
     assert "MES i fødevareindustrien" in reading and jobs.get(job_id)["parse_status"] == "parsed"
     assert db.q1("SELECT 1 FROM jobs WHERE id = ?", (job_id,))
+
+
+def test_a_page_that_isnt_an_ad_gets_a_second_look_in_the_browser(fake, monkeypatch, shown):
+    class Page:  # following on from the board landed on the employer's list of jobs
+        text, url = "<h1>Ledige stillinger</h1>" + "<p>Se alle vores job.</p>" * 40, "https://employer.example/jobs"
+
+    monkeypatch.setattr(fetch, "ad_page", lambda url: Page())
+    base = fake.answer
+    fake.answer = lambda system, user, schema: (
+        {**base(system, user, schema), "is_job_ad": "Reliability" in user} if schema is jobs.PARSE_SCHEMA
+        else base(system, user, schema))
+    shown["https://www.jobindex.dk/vis-job/h1"] = ("<h1>Global Reliability Specialist</h1><p>"
+                                                    + "Du skal sikre driften af vores vindmøller. " * 20 + "</p>")
+    job_id, _ = jobs.add_from_url("https://www.jobindex.dk/vis-job/h1", queue=False)
+    jobs.parse(job_id)
+    assert jobs.get(job_id)["parse_status"] == "parsed", "read from what the browser shows at the ad's own address"
+    assert sum(1 for c in fake.calls if c[2] is jobs.PARSE_SCHEMA) == 2
+
+
+def test_a_page_that_says_it_doesnt_exist_is_gone(fake, plain, shown):
+    plain["https://jobnet.example/x"] = "<div id='root'></div>"
+    shown["https://jobnet.example/x"] = "<p>Gå til sidens indhold</p><p>Vi beklager, men siden eksisterer ikke</p>"
+    assert _real("https://jobnet.example/x", "IT-supporter", "NRGI")[0] == "gone"
+    assert not fake.calls, "a free rule, no model"

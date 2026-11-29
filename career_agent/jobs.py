@@ -341,6 +341,24 @@ def parse(job_id: int, use_text: bool = False) -> dict:
         db.update("jobs", job_id, {"parse_status": "error", "parse_error": str(e)})
         raise
     d = r.data
+    if not d["is_job_ad"] and not jsonld and not use_text and job["url"]:
+        # Following on from a job board can land on an employer's job list, and some ads only show in a browser:
+        # look once more at the ad's own address as a browser shows it (2026-11-29: Jobindex ads that showed in full).
+        from . import browser
+
+        rendered = browser.render(job["url"])
+        shown_title, shown = fetch.html_to_text(rendered[1]) if rendered else ("", "")
+        if len(shown) >= MIN_AD_CHARS and shown != text:
+            again = parts[:-1] + [f"<page_text>\n{shown[:lim]}\n</page_text>"]
+            try:
+                r = llm.run("analysis", "parse_job", PARSE_SYSTEM.format(today=today_str()), "\n\n".join(again),
+                            PARSE_SCHEMA, max_tokens=8000, effort="low")
+            except llm.LLMError as e:
+                db.update("jobs", job_id, {"parse_status": "error", "parse_error": str(e)})
+                raise
+            if r.data["is_job_ad"]:
+                d, text, page_title = r.data, shown, shown_title or page_title
+                board = board or fetch.board_location(rendered[1])
     if not d["is_job_ad"] and not jsonld:
         msg = "This page doesn't look like a single job ad. Open the specific ad, or paste its text."
         db.update("jobs", job_id, {"parse_status": "error", "parse_error": msg,
