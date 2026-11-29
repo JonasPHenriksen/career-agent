@@ -93,3 +93,9 @@ def test_a_page_that_says_it_doesnt_exist_is_gone(fake, plain, shown):
     shown["https://jobnet.example/x"] = "<p>Gå til sidens indhold</p><p>Vi beklager, men siden eksisterer ikke</p>"
     assert _real("https://jobnet.example/x", "IT-supporter", "NRGI")[0] == "gone"
     assert not fake.calls, "a free rule, no model"
+
+
+def test_jobindex_in_english_saying_the_ad_has_expired_is_gone(fake, plain, shown):
+    plain["https://www.jobindex.dk/vis-job/h2"] = "<div></div>"
+    shown["https://www.jobindex.dk/vis-job/h2"] = "<p>Job ad: Lean Specialist</p><p>The job ad has expired!</p>"
+    assert _real("https://www.jobindex.dk/vis-job/h2", "Lean Specialist", "Havbro")[0] == "gone"
