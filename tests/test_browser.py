@@ -99,3 +99,24 @@ def test_jobindex_in_english_saying_the_ad_has_expired_is_gone(fake, plain, show
     plain["https://www.jobindex.dk/vis-job/h2"] = "<div></div>"
     shown["https://www.jobindex.dk/vis-job/h2"] = "<p>Job ad: Lean Specialist</p><p>The job ad has expired!</p>"
     assert _real("https://www.jobindex.dk/vis-job/h2", "Lean Specialist", "Havbro")[0] == "gone"
+
+
+def test_hr_manager_saying_the_position_is_offline_is_gone_though_its_title_is_there(fake, plain, shown):
+    page = ("<title>Talentech - Erfaren softwareudvikler</title><p>Din browser er forældet.</p>"
+            "<p>Info</p><p>Stillingen er ikke online.</p>")
+    plain["https://hr.example/x"] = page
+    assert _real("https://hr.example/x", "Erfaren softwareudvikler", "Havbro")[0] == "gone"
+
+
+def test_an_open_application_page_is_set_aside_not_left_waiting_for_text(fake, monkeypatch):
+    class Page:
+        text, url = "<h1>Unsolicited Application</h1>" + "<p>Send us your CV if nothing fits.</p>" * 30, "https://e.example/u"
+
+    monkeypatch.setattr(fetch, "ad_page", lambda url: Page())
+    base = fake.answer
+    fake.answer = lambda s, u, schema: ({**base(s, u, schema), "is_job_ad": False, "title": "Unsolicited Application"}
+                                        if schema is jobs.PARSE_SCHEMA else base(s, u, schema))
+    job_id, _ = jobs.add_from_url("https://e.example/u", title="Unsolicited Application", queue=False)
+    assert jobs.parse(job_id)["open_application"]
+    job = jobs.get(job_id)
+    assert job["status"] == "filtered" and "open-application page" in job["notes"] and jobs.needs_text(job) is None

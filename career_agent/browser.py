@@ -64,12 +64,29 @@ def render(url: str) -> tuple[str, str] | None:
                         page.wait_for_load_state("networkidle", timeout=SETTLE_MS)
                     except Exception:  # noqa: BLE001 - a page that keeps loading still shows what it has
                         pass
-                    return page.url, page.content()
+                    return page.url, page.content() + "".join(_frames(page))
                 finally:
                     b.close()
         except Exception as e:  # noqa: BLE001 - a page that won't open in the browser stays unclear
             log.info("browser couldn't open %s: %s", url, e)
             return None
+
+
+_NOT_CONTENT = ("recaptcha", "cookiebot", "consent", "googletagmanager", "doubleclick", "about:blank")
+
+
+def _frames(page) -> list[str]:
+    """The pages embedded in the page: many career sites show the ad in a frame from their recruitment system
+    (Au2mate's ads come from recruit.hr-on.com), which the page's own HTML doesn't contain (2026-11-29)."""
+    out = []
+    for f in page.frames[1:]:
+        if not f.url.startswith("http") or any(n in f.url for n in _NOT_CONTENT):
+            continue
+        try:
+            out.append(f"<section data-frame=\"{f.url[:200]}\">{f.content()}</section>")
+        except Exception:  # noqa: BLE001 - a frame that went away while reading
+            continue
+    return out
 
 
 def looks_today() -> int:

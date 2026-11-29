@@ -36,6 +36,7 @@ CLOSED_NOTICE = re.compile(
     r"opslag(?:et)? (?:blev )?ikke fundet|(?:job)?opslaget er (?:udløbet|fjernet)|annoncen (?:er )?(?:udløbet|fjernet)"
     r"|annoncen findes ikke|lukket for ansøgninger|jobbet (?:findes ikke|blev ikke fundet)|job not found"
     r"|(?:job)?opslag(?:et)? er ikke længere aktivt?|siden eksisterer ikke|(?:the |this )?job ad has expired"
+    r"|stillingen er ikke (?:længere )?online"
     r"|no longer accepting applications|(?:job|position|posting|vacancy) you are looking for"
     r"|this (?:job|position|posting|vacancy|job posting) (?:has expired|has been closed|is closed"
     r"|is no longer (?:available|active))",

@@ -359,6 +359,10 @@ def parse(job_id: int, use_text: bool = False) -> dict:
             if r.data["is_job_ad"]:
                 d, text, page_title = r.data, shown, shown_title or page_title
                 board = board or fetch.board_location(rendered[1])
+    if not d["is_job_ad"] and not jsonld and _OPEN_APPLICATION.search(f"{job['title'] or ''} {page_title} {d['title'] or ''}"):
+        _filter_out(job_id, "Set aside: an open-application page (send one without an ad), not a job ad.")
+        db.update("jobs", job_id, {"parse_status": "error", "parse_error": "An open-application page, not a job ad."})
+        return {"not_a_job_ad": True, "open_application": True}
     if not d["is_job_ad"] and not jsonld:
         msg = "This page doesn't look like a single job ad. Open the specific ad, or paste its text."
         db.update("jobs", job_id, {"parse_status": "error", "parse_error": msg,
@@ -575,6 +579,7 @@ def _shingles(text: str | None, n: int = 3) -> set[str]:
 
 
 SHORT_AD_CHARS = 2500  # below this, an ad may be just a teaser or a company intro shared by different jobs
+_OPEN_APPLICATION = re.compile(r"uopfordret|unsolicited|spontan|open application|åben ansøgning", re.I)
 MIN_AD_CHARS = 600  # below this it is a teaser from a results page (Jobnet's are 153): too little to read or score
 
 
