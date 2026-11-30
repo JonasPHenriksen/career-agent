@@ -49,6 +49,7 @@ TASK_LABELS = {
     "audit_jobs": "Checking how job ads were read (weekly)",
     "proof_checks": "Checking what screening and the repeat check set aside (weekly)",
     "recheck_repeats": "Looking again at jobs set aside as repeats",
+    "employer_fit": "Judging how well you could fit an employer",
 }
 
 _wake = threading.Event()
@@ -74,7 +75,7 @@ def enqueue(kind: str, payload: dict | None = None, ref: str | None = None, dedu
 
 
 def _handlers() -> dict:
-    from . import adcheck, collect, companies, cvdata, health, jobs, profile, retrieval, review, sources, tracker, voice, watch, writer
+    from . import adcheck, collect, companies, cvdata, health, jobs, openapps, profile, retrieval, review, sources, tracker, voice, watch, writer
     from .llm import plan as llm_plan
 
     def wait_for_analyses() -> None:
@@ -144,6 +145,7 @@ def _handlers() -> dict:
         "check_ads": lambda p: adcheck.check_many(p.get("job_ids")),
         "audit_jobs": lambda p: health.audit(),
         "proof_checks": lambda p: health.proof(),
+        "employer_fit": lambda p: openapps.fit(p["company_id"]),
         "recheck_repeats": lambda p: {str(i): jobs.recheck_repeat(i) for i in p.get("job_ids") or []},
     }
 
@@ -239,7 +241,7 @@ TASK_STEPS = {
     "build_cv_base": ("cv",), "check_cv_base": ("fact_check",), "rescreen_jobs": ("screen",), "parse_job": ("read_ad",), "score_job": ("score",), "poll_source": ("screen",), "collect_jobs": ("screen",),
     "analyze_document": ("read_document",), "consolidate_facts": ("read_document",), "classify_response": ("reply",),
     "place_answers": ("read_document",), "read_voice": ("voice",), "size_companies": ("screen",),
-    "audit_jobs": ("audit",), "proof_checks": ("screen", "read_ad", "score"), "recheck_repeats": ("read_ad", "screen"),
+    "audit_jobs": ("audit",), "proof_checks": ("screen", "read_ad", "score"), "recheck_repeats": ("read_ad", "screen"), "employer_fit": ("score",),
 }
 FETCH_TASKS = {"poll_source", "parse_job", "collect_jobs", "check_ads"}
 NEED_LABELS = {"ollama": "Ollama (the local models)", "network": "an internet connection",

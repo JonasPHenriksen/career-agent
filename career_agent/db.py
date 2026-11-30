@@ -418,6 +418,16 @@ MIGRATIONS: list[str] = [
     );
     ALTER TABLE sources ADD COLUMN page_hash TEXT;
     """,
+    # 19: open applications (openapps.py): per employer, hidden or drafted, and the model's fit when you asked
+    """
+    CREATE TABLE IF NOT EXISTS open_targets (
+      company_id  INTEGER PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE,
+      status      TEXT,
+      fit         TEXT,
+      fit_at      TEXT,
+      job_id      INTEGER REFERENCES jobs(id) ON DELETE SET NULL
+    );
+    """,
 ]
 
 

@@ -117,7 +117,7 @@ async def record_changes(request: Request, call_next):
 # helpers
 # ---------------------------------------------------------------------------------------
 
-NAV = [("/", "Today"), ("/jobs", "Jobs"), ("/tracker", "Applications"), ("/companies", "Companies"),
+NAV = [("/", "Today"), ("/jobs", "Jobs"), ("/open", "Open applications"), ("/tracker", "Applications"), ("/companies", "Companies"),
        ("/profile", "Profile"), ("/insights", "Insights"), ("/history", "History"), ("/settings", "Settings")]
 
 
@@ -260,6 +260,40 @@ async def todos_add(request: Request):
     except ValueError as e:
         return go("/#todo", err=str(e))
     return go("/#todo", msg="Added to your to-do list.")
+
+
+@app.get("/open")
+def open_applications(request: Request, km: int = 10, hidden: int = 0):
+    from .. import openapps
+
+    km = km if km in (openapps.KM_NEAR, openapps.KM_WIDE) else openapps.KM_NEAR
+    busy = {json.loads(t["payload"] or "{}").get("company_id") for t in tasks.active() if t["kind"] == "employer_fit"}
+    return render(request, "open.html", employers=openapps.employers(km, hidden=bool(hidden)), km=km, hidden=hidden,
+                  near=openapps.KM_NEAR, wide=openapps.KM_WIDE, busy=busy,
+                  n_hidden=len(openapps.employers(openapps.KM_WIDE, hidden=True)))
+
+
+@app.post("/open/{company_id}/fit")
+def open_fit(request: Request, company_id: int, km: int = 10):
+    tasks.enqueue("employer_fit", {"company_id": company_id}, ref=f"company:{company_id}")
+    return go(f"/open?km={km}#c{company_id}", msg="Judging how well you could fit there. The verdict shows here in a minute.")
+
+
+@app.post("/open/{company_id}/draft")
+def open_draft(request: Request, company_id: int):
+    from .. import openapps
+
+    app_id = openapps.draft(company_id)
+    return go(f"/applications/{app_id}", msg="Drafting an open application. It shows here when it's written.")
+
+
+@app.post("/open/{company_id}/hide")
+async def open_hide(request: Request, company_id: int, km: int = 10):
+    from .. import openapps
+
+    on = (await request.form()).get("on", "1") == "1"
+    openapps.hide(company_id, on)
+    return go(f"/open?km={km}", msg="Hidden from open applications." if on else "Back in open applications.")
 
 
 @app.get("/checks")

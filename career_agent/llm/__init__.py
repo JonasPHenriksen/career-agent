@@ -61,7 +61,7 @@ def effort_kind(provider: str | None) -> str:
 STEPS = [
     ("screen", "Screen new job listings", "analysis", ("triage", "triage_second", "page_jobs", "company_size")),
     ("read_ad", "Read a job ad", "analysis", ("parse_job", "same_job", "page_look")),
-    ("score", "Score how well a job fits", "analysis", ("fit_score",)),
+    ("score", "Score how well a job fits", "analysis", ("fit_score", "employer_fit")),
     ("audit", "Check how job ads were read (weekly)", "analysis", ("audit_ad",)),
     ("read_document", "Read your documents into facts", "analysis", ("analyze_document", "consolidate_facts", "place_answers")),
     ("reply", "Read an employer's reply", "analysis", ("classify_response",)),

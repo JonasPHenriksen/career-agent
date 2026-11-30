@@ -70,7 +70,8 @@ def checks() -> list[dict]:
         {"key": "teaser", "label": "Scored from a teaser", "why": f"Fewer than {jobs.MIN_AD_CHARS} characters of "
          "ad text: too little to judge. Paste the ad text.",
          "items": [_item(r, f"{len(r['description'] or '')} characters") for r in rows
-                   if r["fit_score"] is not None and len(r["description"] or "") < jobs.MIN_AD_CHARS]},
+                   if r["fit_score"] is not None and len(r["description"] or "") < jobs.MIN_AD_CHARS
+                   and not (r["title"] or "").startswith("Uopfordret ansøgning – ")]},
         {"key": "scored_unread", "label": "Scored, but the ad isn't read", "why": "The last reading failed, so the "
          "score may rest on an older reading. Read it again.",
          "items": [_item(r, r["parse_error"] or r["parse_status"]) for r in rows
@@ -305,7 +306,7 @@ def audit_result() -> dict | None:
 
 def _pick(n: int) -> list[dict]:
     recent = db.q("SELECT * FROM jobs WHERE parse_status = 'parsed' AND duplicate_of IS NULL AND created_at >= ? "
-                  "ORDER BY RANDOM() LIMIT ?", (db.days_ago(AUDIT_DAYS), n))
+                  "AND url IS NOT NULL ORDER BY RANDOM() LIMIT ?", (db.days_ago(AUDIT_DAYS), n))
     if len(recent) < n:  # a quiet week: fill up with the latest ones read before it
         seen = [r["id"] for r in recent] or [0]
         recent += db.q(f"SELECT * FROM jobs WHERE parse_status = 'parsed' AND duplicate_of IS NULL "

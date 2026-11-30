@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Open applications{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <h1>Open applications</h1>
+    <p class="sub">Employers near home worth writing to without an ad, best first. Nothing is drafted on its own: ask how well you could fit, then draft the ones you want.</p>
+  </div>
+  <div class="row">
+    <a class="btn {{ 'primary' if km == near and not hidden }}" href="/open?km={{ near }}">Horsens ({{ near }} km)</a>
+    <a class="btn {{ 'primary' if km == wide and not hidden }}" href="/open?km={{ wide }}">Within {{ wide }} km</a>
+    {% if n_hidden %}<a class="btn ghost" href="/open?km={{ wide }}&hidden=1">Hidden ({{ n_hidden }})</a>{% endif %}
+  </div>
+</header>
+
+<section class="card">
+  {% if employers %}
+  <ul class="list">
+    {% for e in employers %}
+    <li id="c{{ e.id }}" style="display:block">
+      <div class="row" style="justify-content:space-between;align-items:flex-start;gap:1rem">
+        <div class="grow" style="min-width:0">
+          <a class="title" href="/companies/{{ e.id }}">{{ e.name }}</a>
+          <span class="meta">{{ e.town }} · {{ e.km }} km · {{ e.n_ads }} ad{{ 's' if e.n_ads != 1 }} in the last half year{% if e.website %} · <a href="{{ e.website if e.website.startswith('http') else 'https://' ~ e.website }}" target="_blank" rel="noopener noreferrer">website ↗</a>{% endif %}</span>
+          {% if e.reasons %}<ul class="small" style="margin:.3rem 0 0;padding-left:1.1rem">{% for r in e.reasons %}<li>{{ r }}</li>{% endfor %}</ul>
+          {% else %}<p class="small muted" style="margin:.3rem 0 0">No strong signs yet: none of its ads fitted you, and none were tech roles.</p>{% endif %}
+          {% if e.contact %}<p class="small muted" style="margin:.2rem 0 0">Contact from its ads: {{ e.contact }}</p>{% endif %}
+          {% if e.applied %}<p class="small" style="margin:.2rem 0 0"><span class="pill">applied there {{ (e.applied.applied_at or '')[:10] }}</span></p>{% endif %}
+          {% if e.fit %}
+          <div class="card flat" style="margin-top:.5rem">
+            <strong>Fit {{ e.fit.score }} · {{ {'strong':'Strong fit','good':'Good fit','stretch':'A stretch','poor':'Poor fit'}.get(e.fit.verdict, '') }}</strong>
+            <div class="small">{{ e.fit.summary }}</div>
+            {% if e.fit.roles %}<div class="small"><strong>Roles you'd fit:</strong> {{ e.fit.roles|join(', ') }}</div>{% endif %}
+            {% if e.fit.angle %}<div class="small"><strong>Angle:</strong> {{ e.fit.angle }}</div>{% endif %}
+            {% if e.fit.contact %}<div class="small"><strong>Write to:</strong> {{ e.fit.contact }}</div>{% endif %}
+            {% if e.fit.concerns %}<div class="small muted">Against it: {{ e.fit.concerns|join('; ') }}</div>{% endif %}
+          </div>
+          {% endif %}
+        </div>
+        <div class="row" style="flex:none">
+          {% if e.id in busy %}<span class="pill accent">judging…</span>
+          {% else %}<form method="post" action="/open/{{ e.id }}/fit?km={{ km }}" class="inline"><button class="btn small" data-busy="Starting…">{{ 'Judge again' if e.fit else 'How well could I fit?' }}</button></form>{% endif %}
+          {% if e.target.job_id %}<a class="btn small" href="/jobs/{{ e.target.job_id }}">Open application ↗</a>
+          {% else %}<form method="post" action="/open/{{ e.id }}/draft" class="inline" data-confirm="Draft an open application to {{ e.name }}? It uses your Writing model, like any draft."><button class="btn small primary" data-busy="Starting…">Draft an open application</button></form>{% endif %}
+          <form method="post" action="/open/{{ e.id }}/hide?km={{ km }}" class="inline"><input type="hidden" name="on" value="{{ '0' if hidden else '1' }}"><button class="btn small ghost">{{ 'Bring back' if hidden else 'Not for me' }}</button></form>
+        </div>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="empty">{% if hidden %}No hidden employers.{% else %}No employers within {{ km }} km yet. They come from the ads the app finds, and from the local career pages it checks every day.{% endif %}</p>{% endif %}
+</section>
+{% endblock %}
