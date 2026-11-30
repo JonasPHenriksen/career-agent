@@ -292,7 +292,12 @@ def parse(job_id: int, use_text: bool = False) -> dict:
             jp = fetch.jobposting_jsonld(html)
             jsonld = fetch.compact_jobposting(jp) if jp else None
             board = getattr(resp, "board_place", "") or fetch.board_location(html)
-            page_title, page_text = fetch.html_to_text(html)
+            if "pdf" in resp.headers.get("content-type", "").lower() or final_url.lower().split("?")[0].endswith(".pdf"):
+                from . import ingest  # an ad that is a PDF (Lean-On's): its text, not the file's bytes
+
+                page_title, page_text = "", ingest._pdf_text(resp.content)
+            else:
+                page_title, page_text = fetch.html_to_text(html)
             if len(page_text) > len(text) or not text:
                 text = page_text
         except fetch.FetchError as e:

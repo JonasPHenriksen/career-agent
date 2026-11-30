@@ -56,3 +56,31 @@ def test_a_career_page_is_read_in_the_browser_and_by_the_model_only_when_it_chan
                               "page_reads_count": sources.PAGE_READS_PER_DAY})
     page["html"] += '<a href="https://jobs.example/3">Konsulent</a>'
     assert sources.poll(sid)["waiting"] and reads() == 2, "never more than the daily number"
+
+
+def test_a_career_page_that_only_links_on_to_its_job_list_is_followed_once_and_remembered(fake, monkeypatch):
+    db.insert("facts", {"category": "skill", "title": "Scrum", "created_at": db.now()})
+    pages = {"https://havbro.example/karriere": '<p>Karriere hos Havbro</p><a href="https://havbro.emply.com/jobs">Se ledige stillinger</a>',
+             "https://havbro.emply.com/jobs": '<a href="https://havbro.emply.com/job/1">Udvikler</a>'}
+    monkeypatch.setattr(browser, "render", lambda url: (url, pages[url]) if url in pages else None)
+    base = fake.answer
+    fake.answer = lambda s, u, schema: ({"jobs": [{"n": 0, "title": "Udvikler", "company": "Havbro", "location": ""}]}
+                                        if schema is sources.PAGE_SCHEMA and "Page: https://havbro.emply.com" in u
+                                        else {"jobs": []} if schema is sources.PAGE_SCHEMA else base(s, u, schema))
+    sid = db.insert("sources", {"name": "Havbro – karriere", "kind": "career", "url": "https://havbro.example/karriere",
+                                "interval_minutes": 1440, "created_at": db.now()})
+    assert sources.poll(sid)["listings"] == 1
+    assert db.q1("SELECT url FROM sources WHERE id = ?", (sid,))["url"] == "https://havbro.emply.com/jobs", "used from now on"
+
+
+def test_a_career_page_that_says_it_has_no_openings_is_not_a_broken_source(fake, monkeypatch):
+    from career_agent import health
+
+    db.insert("facts", {"category": "skill", "title": "Scrum", "created_at": db.now()})
+    monkeypatch.setattr(browser, "render", lambda url: (url, "<p>Vi har i øjeblikket ingen ledige stillinger.</p>"))
+    fake.answer = lambda s, u, schema: {"jobs": []} if schema is sources.PAGE_SCHEMA else None
+    sid = db.insert("sources", {"name": "Nilan – karriere", "kind": "career", "url": "https://nilan.example/job",
+                                "interval_minutes": 1440, "created_at": db.now()})
+    sources.poll(sid)
+    assert db.q1("SELECT last_status FROM sources WHERE id = ?", (sid,))["last_status"].startswith("no openings right now")
+    assert not [i for c in health.source_checks() for i in c["items"] if i["id"] == sid]

@@ -210,6 +210,8 @@ _BOILERPLATE = ["script", "style", "noscript", "svg", "iframe", "nav", "footer",
 _BOARD_AREA = [re.compile(r'jix_robotjob--area[^>]*>\s*([^<]{1,120}?)\s*<'),  # Jobindex: the line under the title
                re.compile(r'<title>Lokation:</title>[\s\S]{0,300}?</svg>\s*([^<]{1,120}?)\s*<')]  # …or its "Lokation"
 _MAP_AREA = re.compile(r'"title":"((?:[^"\\]|\\.){1,120})","type":"(?:area|address)"')  # Jobindex's map of the job
+# A Next.js page's data (Jobnet): the workplace's address, which the page often doesn't show as text
+_DATA_ADDRESS = re.compile(r'"address"\s*:\s*\{([^{}]{0,400})\}')
 # An employer's own page marked up for search engines: the job's place (schema.org microdata, not the company's)
 _JOB_LOCATION = re.compile(r'itemprop="jobLocation"[\s\S]{0,800}?itemprop="(?:addressLocality|streetAddress)"'
                            r'(?:\s+content="([^"]{1,160})"|[^>]*>\s*([^<]{1,160}))')
@@ -232,6 +234,14 @@ def board_location(html: str) -> str:
             continue
         if place and place not in found:
             found.append(place)
+    for m in _DATA_ADDRESS.finditer(html):
+        city = re.search(r'"city"\s*:\s*"([^"]{1,60})"', m.group(1))
+        code = re.search(r'"postalCode"\s*:\s*"(\d{4})"', m.group(1))
+        if city:
+            place = f"{code.group(1)} {city.group(1)}" if code else city.group(1)
+            if place not in found:
+                found.append(place)
+            break
     m = _JOB_LOCATION.search(html)
     if m:
         place = BeautifulSoup(m.group(1) or m.group(2), "html.parser").get_text().strip()

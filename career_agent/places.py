@@ -192,6 +192,7 @@ _TOWNS: list[tuple[str, str, float, float, tuple[int, ...], tuple[str, ...]]] = 
     ("Haverslev", "J", 56.842, 9.812, (), ()),  # in Himmerland
     ("Vojens", "J", 55.247, 9.306, (6500,), ("høgelund",)),
     ("Engesvang", "J", 56.168, 9.357, (7442,), ()),
+    ("Nærum", "Z", 55.817, 12.537, (2850,), ()),
     ("Aarup", "F", 55.380, 9.989, (5560,), ()),
     ("Faxe", "Z", 55.255, 12.119, (4640,), ()),
 ]
@@ -232,7 +233,7 @@ _ABROAD = (
     "athens patras bucharest sofia prague prag budapest vienna wien zurich zürich dublin hanoi bangalore "
     "kuala manila porto lissabon eindhoven wroclaw wrocław pecs pécs birmingham warrington cheshire derby southampton "
     "meyrin nuuk thessaloniki belgrade beograd trondheim strasbourg szczecin isernhagen bern thun köln koeln cologne "
-    "malaga málaga udlandet issy-les-moulineaux").split() + ["united states", "ho chi minh", "new york", "the hague",
+    "malaga málaga udlandet issy-les-moulineaux chennai pune hyderabad mumbai delhi kolkata noida gurgaon").split() + ["united states", "ho chi minh", "new york", "the hague",
                                                               "den haag"]
 _NOT_A_PLACE = {"", "danmark", "denmark", "dk", "hybrid", "remote", "onsite", "on-site", "on site", "hovedkontor",
                 "hq", "headquarters", "kontor", "office", "mulighed for hjemmearbejde", "hybrid position", "øvrige"}

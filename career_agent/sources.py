@@ -157,6 +157,38 @@ def _page_read_allowed() -> bool:
     return True
 
 
+_NO_OPENINGS = re.compile(r"ingen ledige stillinger|ikke (?:nogen|nogle) ledige stillinger|no (?:current )?(?:vacancies|"
+                          r"open positions|openings)|there are no (?:open|available) (?:positions|jobs)", re.I)
+_JOB_LIST_TEXT = re.compile(r"ledige.?stillinger|se (?:alle )?(?:ledige )?(?:job|stillinger)|alle (?:job|stillinger)|"
+                            r"job ?openings|open positions|vacancies|vacant positions|all jobs|see (?:all )?jobs|"
+                            r"current openings|stillingsopslag|søg job|find job", re.I)
+_ATS_HOST = re.compile(r"hr-manager|emply|teamtailor|hr-on\.com|talentech|jobylon|varbi|myworkdayjobs|successfactors|"
+                       r"recruitee|homerun|career\.|careers\.|jobs\.", re.I)
+
+
+def _job_list_link(html: str, page_url: str) -> str | None:
+    """The link from a career page on to its list of jobs: a recruitment system's page first, then a link that says
+    so ("Ledige stillinger", "See all jobs"). None when there is none, or it's the page itself."""
+    here = page_url.split("#")[0].rstrip("/")
+    links = [l for l in fetch.page_links(html, page_url, limit=600) if l["url"].split("#")[0].rstrip("/") != here]
+    ats = [l for l in links if _ATS_HOST.search(urlparse(l["url"]).hostname or "") and _JOB_LIST_TEXT.search(l["text"] + " " + l["url"])]
+    said = [l for l in links if _JOB_LIST_TEXT.search(l["text"])]
+    pick = (ats or said or [None])[0]
+    return pick["url"] if pick and robots.allowed(pick["url"]) else None
+
+
+_HR_ON_JOB = re.compile(r"hr-on\.com/(?:frame-api/pages/)?show-job/(\d+)")
+
+
+def _employer_links(items: list[dict], page_url: str) -> None:
+    """A job shown by an hr-on widget opens on the employer's own page (?hr=show-job/<id>): its own address on
+    hr-on comes out empty (2026-11-30: Dinel's ad)."""
+    for it in items:
+        m = _HR_ON_JOB.search(it["url"])
+        if m:
+            it["url"] = f"{page_url.split('?')[0]}?hr=show-job%2F{m.group(1)}"
+
+
 def _career_page(url: str) -> tuple[str, str] | None:
     """An employer's career page as a browser shows it: most are built in the browser or show their jobs in a frame
     from a recruitment system (HR-Manager, Emply, Teamtailor, hr-on). None when the browser can't open it."""
@@ -497,6 +529,19 @@ def poll(source_id: int) -> dict:
                     db.update("sources", source_id, {"last_status": "waiting: today's page reads are used up"})
                     return {"listings": 0, "new": 0, "kept": 0, "waiting": True}
                 items = _page_items(html, final)
+                if src["kind"] == "career" and not items:
+                    # The career page only links on to the job list, often in a recruitment system: follow it once,
+                    # and use it from then on (2026-11-30: 10 of 22 career pages found nothing).
+                    onward = _job_list_link(html, final)
+                    shown = _career_page(onward) if onward and _page_read_allowed() else None
+                    if shown:
+                        final, html = shown
+                        items = _page_items(html, final)
+                        if items:
+                            db.update("sources", source_id, {"url": onward})
+                            src = {**src, "url": onward}
+                if src["kind"] == "career":
+                    _employer_links(items, src["url"])
         seen: set[str] = set()
         fresh = _unseen(items, seen)
         listings = len(items)
@@ -540,6 +585,8 @@ def poll(source_id: int) -> dict:
         for i in range(0, len(fresh), TRIAGE_BATCH):
             kept += _screen_and_store(fresh[i:i + TRIAGE_BATCH], source_id)
         status = f"{listings} listings, {len(fresh)} new, {kept} kept for review"
+        if not listings and html and _NO_OPENINGS.search(fetch.html_to_text(html)[1]):
+            status = "no openings right now (the page says so)"  # not a broken source (health.source_checks)
         db.update("sources", source_id, {"last_status": status, "last_error": None, "page_hash": sig,
                                          "jobs_found": (src["jobs_found"] or 0) + kept})
         return {"listings": listings, "new": len(fresh), "kept": kept}
