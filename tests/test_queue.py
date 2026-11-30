@@ -110,6 +110,7 @@ def test_the_worker_leaves_held_tasks_queued_and_runs_the_rest(fake, monkeypatch
                                                      "maintenance": lambda p: ran.append("maintenance")})
     tasks.hold("fake", "The model is away.")  # the test provider is called "fake"
     held, free = _task("score_job"), _task("maintenance")
+    tasks.seen()  # someone has the app open
 
     async def spin():
         stop = asyncio.Event()
@@ -127,6 +128,40 @@ def test_the_worker_leaves_held_tasks_queued_and_runs_the_rest(fake, monkeypatch
     assert db.q1("SELECT status FROM tasks WHERE id = ?", (held,))["status"] == "queued"
     state = tasks.queue_state()
     assert state["busy"] == 1 and state["queued"] == 1 and state["holds"] == {"fake": "The model is away."}
+
+
+def test_the_queue_works_only_while_someone_has_the_app_open(fake, monkeypatch):
+    ran = []
+    monkeypatch.setattr(tasks, "_handlers", lambda: {"maintenance": lambda p: ran.append("maintenance")})
+    monkeypatch.setattr(tasks, "_seen_at", None)  # nobody has opened a page since the app started
+    tid = _task("maintenance")
+    assert tasks.waits_for_you()
+
+    async def spin(until_done: bool, visit_after: float | None = None):
+        stop = asyncio.Event()
+        worker = asyncio.create_task(tasks.worker_loop(stop))
+        for i in range(30):
+            await asyncio.sleep(0.05)
+            if visit_after is not None and i * 0.05 >= visit_after and not tasks.someone_here():
+                TestClient(app).get("/tasks/indicator")  # an open page polls: someone is here, the queue wakes
+            if until_done and db.q1("SELECT status FROM tasks WHERE id = ?", (tid,))["status"] == "done":
+                break
+        stop.set()
+        tasks._wake.set()
+        await worker
+
+    asyncio.run(spin(until_done=False))
+    assert ran == [] and db.q1("SELECT status FROM tasks WHERE id = ?", (tid,))["status"] == "queued", "waits for you"
+
+    TestClient(app).get("/api/queue")
+    assert tasks.waits_for_you(), "./agent run's status checks aren't a person"
+
+    asyncio.run(spin(until_done=True, visit_after=0.2))
+    assert ran == ["maintenance"], "opening the app starts the work"
+
+    monkeypatch.setattr(tasks, "_seen_at", None)
+    settings.update("automation", {"only_while_open": False})
+    assert not tasks.waits_for_you(), "switched off in Settings: it works whenever there's work"
 
 
 def test_a_new_session_picks_up_what_the_last_one_could_not_finish(fake):

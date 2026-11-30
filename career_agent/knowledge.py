@@ -1,4 +1,4 @@
-"""The agent folder: summaries and guides written for AI agents, e.g. ~/Nextcloud/Agents.
+"""The agent folder: summaries and guides written for AI agents, by default Agents in the app's data folder.
 
     Agents/                       general files any agent can read (about the person, a map of their files…)
     Agents/Career Agent/          this app's part:
@@ -25,7 +25,7 @@ import re
 import threading
 from pathlib import Path
 
-from . import db, settings
+from . import config, db, settings
 
 log = logging.getLogger(__name__)
 
@@ -47,18 +47,10 @@ _cache: dict = {"key": None, "data": None}
 # ---------------------------------------------------------------- where the folder is
 
 def agents_root() -> Path | None:
-    """The general agent folder: the setting, or <Nextcloud>/Agents when it exists."""
+    """The general agent folder: the setting, or Agents in the app's data folder when it exists."""
     cfg = settings.get("knowledge")
-    if cfg.get("folder"):
-        p = Path(cfg["folder"]).expanduser()
-        return p if p.is_dir() else None
-    from . import watch  # late import: watch imports ingest, which asks us what to skip
-
-    for nc in watch.nextcloud_candidates():
-        p = Path(nc) / AGENTS_DIRNAME
-        if p.is_dir():
-            return p
-    return None
+    p = Path(cfg["folder"]).expanduser() if cfg.get("folder") else config.DATA_DIR / AGENTS_DIRNAME
+    return p if p.is_dir() else None
 
 
 def app_folder() -> Path | None:
@@ -70,7 +62,7 @@ def app_folder() -> Path | None:
 
 
 def skip_roots() -> set[Path]:
-    """Folders that file imports and folder watching must never read as source documents."""
+    """Folders that folder imports must never read as source documents."""
     root = agents_root()
     if root is None:
         return set()
@@ -269,7 +261,7 @@ def _date(value) -> str:
 def import_facts() -> dict:
     """Bring the folder's facts.jsonl into the career database.
 
-    Each fact's source file (path relative to the Nextcloud folder that holds Agents/) is imported as a
+    Each fact's source file (path relative to the folder that holds Agents/) is imported as a
     document if it can be read, so the fact check can search it; documents listed in sources.jsonl get
     their kind, authorship and outcome from there and aren't read again by the local model. Duplicates
     merge like any other import, facts stay unticked until you check them, and running it twice is safe.
@@ -279,7 +271,7 @@ def import_facts() -> dict:
     folder = app_folder()
     if folder is None:
         raise FileNotFoundError("No agent folder found.")
-    base = folder.parent.parent  # <Nextcloud>/Agents/Career Agent → <Nextcloud>
+    base = folder.parent.parent  # <base>/Agents/Career Agent → <base>
     facts = _jsonl(folder / "facts.jsonl")
     sources = {}
     for s in _jsonl(folder / "sources.jsonl"):

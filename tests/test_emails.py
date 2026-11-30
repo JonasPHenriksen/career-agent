@@ -6,7 +6,7 @@ from datetime import date, timedelta
 
 from fastapi.testclient import TestClient
 
-from career_agent import db, emails, jobs, mailer, settings, tracker
+from career_agent import db, emails, jobs, settings, tracker
 from career_agent.web.app import app
 
 from .test_cv import _draft
@@ -58,12 +58,7 @@ def test_the_send_tab_has_the_email_ready_with_the_address_to_copy(fake, monkeyp
     assert 'id="apply-to" type="text" value="job@finpay.dk"' in page and 'data-copy="#apply-to"' in page
     assert 'id="apply-subject" type="text" value="Ansøgning: Product Owner"' in page
     assert "Hej Mette\n\nHermed min ansøgning og mit CV til stillingen som Product Owner hos FinPay A/S." in page
-
-    sent = []
-    monkeypatch.setattr(mailer, "create_draft", lambda *args: sent.append(args))
-    monkeypatch.setattr("career_agent.exporter.save_exports", lambda a: [])
-    TestClient(app).post(f"/applications/{a['id']}/mail", follow_redirects=False)
-    assert sent[0][:3] == (emails.application(a)["subject"], emails.application(a)["body"], "job@finpay.dk"), "Mail gets the same text"
+    assert f'/applications/{a["id"]}/mail"' not in page and "mailto:" not in page, "copy only: no email app is opened"
 
 
 def test_a_follow_up_is_noticed_when_due_and_ready_to_send(fake, monkeypatch):
@@ -81,13 +76,9 @@ def test_a_follow_up_is_noticed_when_due_and_ready_to_send(fake, monkeypatch):
     assert f'href="?tab=timeline#followup"' in page
     page = c.get(f"/applications/{a['id']}?tab=timeline").text
     assert 'id="fu-to" type="text" value="job@finpay.dk"' in page and "Opfølgning på min ansøgning: Product Owner" in page
-    assert f'action="/applications/{a["id"]}/mail-followup"' in page and "Write it in your voice instead" in page
+    assert "mail-followup" not in page and "Write it in your voice instead" in page
     assert f'/applications/{a["id"]}?tab=timeline#followup">Follow-up email</a>' in c.get("/").text, "on Today"
 
-    sent = []
-    monkeypatch.setattr(mailer, "create_draft", lambda *args: sent.append(args))
-    c.post(f"/applications/{a['id']}/mail-followup", follow_redirects=False)
-    assert sent[0][2:] == ("job@finpay.dk", []) and sent[0][0] == "Opfølgning på min ansøgning: Product Owner"
 
     c.post(f"/applications/{a['id']}/followup-sent", follow_redirects=False)
     page = c.get(f"/applications/{a['id']}?tab=timeline").text
@@ -123,8 +114,4 @@ def test_an_ad_that_may_be_gone_offers_an_email_asking_whether_its_open(fake, mo
     assert page.count(f'id="ask-{job_id}-subject"') == 1, "asked once, in the card, not also under the check line"
     assert "Og hvis den er, er der så en ansøgningsfrist?" in page
 
-    sent = []
-    monkeypatch.setattr(mailer, "create_draft", lambda *args: sent.append(args))
-    c.post(f"/jobs/{job_id}/mail-ask", follow_redirects=False)
-    assert sent[0][0] == "Er stillingen som Product Owner stadig ledig?" and sent[0][2:] == ("job@finpay.dk", [])
     assert jobs.get(job_id)["contact_email"] == "job@finpay.dk"

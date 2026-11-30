@@ -37,8 +37,8 @@
 
 {# Whether the job's ad is still up (adcheck.py): a warning when it's gone, else one quiet line #}
 {# An email you send yourself (emails.py): who to, subject and text, each with a copy button. You can edit before
-   copying; nothing is saved or sent. `mail_action` adds an "Open in Mail" button. #}
-{% macro email_block(mail, key, mail_action=none) -%}
+   copying into whatever email program you use; nothing is saved or sent. #}
+{% macro email_block(mail, key) -%}
 <div class="email-ready">
   <div class="field"><label for="{{ key }}-to">To</label>
     {% if mail.to %}<div class="copy-line"><input id="{{ key }}-to" type="text" value="{{ mail.to }}" readonly><button type="button" class="btn small ghost" data-copy="#{{ key }}-to">Copy</button></div>
@@ -54,8 +54,6 @@
   </div>
   <div class="row">
     <button type="button" class="btn small" data-copy="#{{ key }}-body">Copy text</button>
-    {% if mail_action %}{% if mail_app() %}<form method="post" action="{{ mail_action }}" class="inline"><button class="btn small ghost" data-busy="Opening Mail…">Open in Mail</button></form>
-    {% else %}<a class="btn small ghost" href="{{ mailto(mail) }}">Open in your email app</a>{% endif %}{% endif %}
     {{ caller() if caller }}
   </div>
 </div>
@@ -64,7 +62,7 @@
 {% macro ask_email(job, open=false) -%}
 <details class="ask-open" {{ 'open' if open }} style="margin-top:.6rem">
   <summary>An email asking whether it's still open</summary>
-  {{ email_block(still_open_email(job), 'ask-%d'|format(job.id), '/jobs/%d/mail-ask'|format(job.id)) }}
+  {{ email_block(still_open_email(job), 'ask-%d'|format(job.id)) }}
 </details>
 {%- endmacro %}
 

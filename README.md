@@ -31,12 +31,19 @@ To let it work through everything on its own and then switch itself off:
 It starts everything, checks your job sources, reads and scores new jobs, writes drafts for your best-ranked jobs, and
 stops everything when the queue is empty (or after 6 hours: `--max-hours 2` changes that). Review the results the
 next time you start it. Stopping in the middle of work is safe: unfinished tasks go back in the queue and run on the next start.
-While it runs, the Mac is kept from idle-sleeping so long jobs can finish (closing the lid still sleeps it).
+While it runs, the Mac is kept from idle-sleeping so long jobs can finish (closing the lid still sleeps it). It
+needs **Work only while the app is open** switched off under Settings → Automation, since nobody has a page open.
 
 To end a long job for good, `./agent cancel` drops everything that is waiting in the queue and stops (the Tasks
 page has the same button). To open the app without it starting any work, switch on **Hold all automatic work**
 under Settings → Automation: no job sources are checked and no model is used until you press Resume in the banner
 at the top. What you start yourself still runs.
+
+**Work only while the app is open** (Settings → Automation, on by default) is for an app that runs all day, as on a
+server: it uses a model and visits job sites only while one of its pages is open and in view on some device (every
+page checks in every few seconds; a hidden tab doesn't). Five minutes after the last page is closed, nothing new
+starts. What came due meanwhile (job sources, unfinished work, the weekly checks) waits in the queue and starts
+the moment you open the app. The morning summary still goes out, since it uses no model.
 
 The **Today** page walks you through setup:
 
@@ -170,22 +177,10 @@ multilingual embedding model, `bge-m3` in Ollama, so Danish and English match). 
 Without the embedding model it falls back to keyword search. Settings → Search & fact check has a
 download button (about 1 GB), or run `ollama pull bge-m3`.
 
-## Keep it in sync with Nextcloud
-
-Profile → Documents → **Keep in sync**:
-
-* **Watch a folder on this Mac.** If the Nextcloud desktop app syncs to `~/Nextcloud`, watch the
-  subfolders with your career documents (not everything). Folders are checked every 30 minutes: new
-  files are read, a changed file replaces its old version (facts you've marked ✓ are kept), and files
-  you delete stay in your database. The first time, macOS may ask to allow access to the folder.
-* **Or connect Nextcloud directly** (no desktop app): paste the folder's address from Nextcloud in your
-  browser, your username and an app password (Nextcloud → Settings → Security → Devices & sessions).
-  The password goes into your macOS Keychain; files are copied into the data folder and read from there.
-
 ## The agent folder: summaries for local models
 
 A small local model can't read your whole career at once. An **agent folder** gives it the big picture in a
-few pages. The app looks for `Agents` in your Nextcloud folder (or set another path under Profile → Documents →
+few pages. The app looks for `Agents` in its data folder (or set another path under Profile → Documents →
 Agent folder):
 
 ```
@@ -210,7 +205,7 @@ Agents/                       for any AI agent: about you, a map of your files, 
   the job ad, private notes) keeps only the letter. A source marked `"use_for_style": false` (e.g. old template
   letters) still gives facts but isn't used as an example of your voice.
 * **Edit freely.** It's plain Markdown: fix anything in any editor, on any device, and the next letter uses it.
-* The folder is never imported as documents, even when you watch your whole Nextcloud: summaries of your
+* The folder is never imported as documents, even when you import a folder that holds it: summaries of your
   documents aren't your documents.
 
 When the app reads documents itself, it now recognises course material (lecture slides, reading material,
@@ -333,8 +328,11 @@ Run it as a service with `uv run --frozen python -m career_agent --no-browser` a
 * `CAREER_AGENT_NOTIFY_CMD`: a command that sends a notification, since there's no Notification Center. It gets
   the title and the message as two more arguments, e.g. `/usr/local/bin/ntfy-notify -t briefcase`.
 
-What's different there: emails open as `mailto:` links in the email app of the device you're on (attach the PDFs
-from the Send tab yourself) instead of as Apple Mail drafts with the PDFs attached; letters use Liberation Sans in
+It runs all day there, but with **Work only while the app is open** (the default) it uses a model and visits job
+sites only while you have it open. The data folder belongs in the server's own backups; the app keeps a consistent
+copy of the database there every day (`data/snapshots/`), since a copy of the live file taken mid-write may not open.
+
+What's different there: letters use Liberation Sans in
 place of Arial (Gelasio in place of Georgia) and CVs Charis in place of Charter, fonts drawn to the same
 measurements; `.doc`, `.rtf` and `.pages` files have to be saved as PDF or Word first; API keys are kept in
 `secrets.json` in the data folder (readable only by you) instead of the Keychain; and Claude Code has to be
@@ -347,24 +345,17 @@ exported PDFs. Settings → Your data → *Download a backup* gives you a zip. T
 `127.0.0.1`, refuses requests addressed to other hosts (on a server: other than the names in
 `CAREER_AGENT_HOSTS`), and blocks cross-site form posts, so websites you visit can't talk to it.
 
-### Automatic backup
+### Backup
 
-Settings → Your data → **Automatic backup** copies a zip with your database, your files and exported PDFs to a
-folder you choose, once a week unless you pick another interval (every day to every month). A folder in Nextcloud,
-such as `~/Nextcloud/Backups/Career Agent`, puts it on your server as well; the field suggests that one when it
-finds your Nextcloud folder.
+Settings → Your data → **Download a backup** gives you one zip with all your personal data, on whatever device you
+have the app open: the database (your profile, jobs, applications and settings), your files, exported PDFs and your
+notes. Passwords and API keys are never in it.
 
-* **Keep every backup, or replace it.** *Adds a dated file* puts a new zip next to the earlier ones each time
-  (`career-agent-backup-2026-11-17_1305.zip`) and, if you set *Keep the newest*, removes the oldest beyond that
-  number. *Replaces the last one* keeps one file, `career-agent-backup.zip` (Nextcloud keeps its older versions
-  under the file's Versions). Other files in the folder are never touched.
-* **When the app is off.** A backup that came due while the app wasn't running is made within a minute of the next
-  start, also while automatic work is on hold (it uses no model). A failed backup (Nextcloud folder gone, disk full)
-  shows on the Settings page and as a notification, and is tried again after 6 hours.
-* **Back up now** saves the settings and makes one right away.
-* **Restoring.** Each zip has a `README.txt`: stop the app, move `career.db`, `career.db-wal` and `career.db-shm`
-  aside in the data folder, put the backup's `career.db` there, copy `files/` and `exports/` back, and start again.
-  Passwords and API keys live in the macOS Keychain and are never in a backup.
+On a server, the data folder is also in the server's own backups, and the app keeps a consistent copy of the
+database in it every day (see Undo anything below).
+
+**Restoring.** Each zip has a `README.txt`: stop the app, move `career.db`, `career.db-wal` and `career.db-shm` aside
+in the data folder, put the backup's `career.db` there, copy `files/`, `exports/` and `notes/` back, and start again.
 
 ### Undo anything
 
@@ -381,8 +372,8 @@ Every change to your data is recorded before it happens, so nothing is lost by a
 Your own changes and every deletion are kept for good; the agent's own edits (mostly jobs scored again) are kept
 for 90 days. Not recorded: search passages and embeddings (rebuilt when needed), the model-call log and the task
 queue. Changes made outside the app, such as with the `sqlite3` command, can't be seen by the history, so the app
-also makes a full copy of the database when it starts, once a day, in `data/snapshots/` (the newest 7 are kept).
-A Nextcloud folder you stop watching comes back without its password, since that lives in the Keychain.
+also makes a full copy of the database once a day, when it starts and every day it keeps running, in
+`data/snapshots/` (the newest 7 are kept).
 
 The career database has eight kinds of fact: experience, education, projects, smaller programs and utilities,
 skills, certifications, languages and about me. A result is never a fact of its own: it is written into the
@@ -420,18 +411,17 @@ uv run python -m career_agent --port 8765 --data ./data --no-browser
 | `career_agent/ingest.py` | File, folder and mailbox import; text extraction |
 | `career_agent/profile.py` | Document analysis into facts, de-duplication, prompt digests |
 | `career_agent/retrieval.py` | Passages, local embeddings, hybrid keyword + meaning search |
-| `career_agent/watch.py` | Watched folders and Nextcloud (WebDAV) sync |
 | `career_agent/knowledge.py` | The agent folder: summaries and style guides in prompts, importing its facts |
 | `career_agent/voice.py` | Style guide, writing statistics, the voice check |
 | `career_agent/jobs.py`, `sources.py`, `fetch.py` | Adding, reading, screening and scoring jobs |
 | `career_agent/writer.py` | Letters, CVs, revisions, fact check, interview prep, follow-ups |
 | `career_agent/cvdata.py`, `cvrender.py`, `cv_templates/` | The CV as data: base CVs, tailoring, JSON Resume; typesetting with Typst |
-| `career_agent/exporter.py`, `mailer.py` | PDF/Word rendering, Apple Mail drafts |
+| `career_agent/exporter.py` | PDF/Word rendering |
 | `career_agent/tracker.py`, `companies.py`, `insights.py` | Timeline, ghosting, employer grades, stats |
 | `career_agent/tasks.py` | Background queue, worker and scheduler, retries after passing errors |
 | `career_agent/redo.py` | Redoing work with another model, one item or in bulk |
 | `career_agent/todos.py` | Your to-do list and dated reminders |
 | `career_agent/history.py` | Recording every change, undo and restore, the daily database copy |
-| `career_agent/backup.py` | Automatic backups to a folder you choose (e.g. Nextcloud), dated or replaced |
+| `career_agent/backup.py` | The backup zip you download |
 | `career_agent/web/` | FastAPI app, templates, CSS, a little JS |
 | `scripts/eval/letters.py` | A small benchmark: the same letters from several models, fact-checked by one checker, laid out blind for you to rank (results in `data/eval/`) |

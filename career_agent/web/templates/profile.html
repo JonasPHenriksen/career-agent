@@ -102,60 +102,17 @@
   <span class="small text-2">Each fact comes with the file it's from and a quote, so the local model doesn't have to read those documents again.</span>
   {% endif %}
   {% else %}
-  <p class="small text-2">An <code>Agents</code> folder (e.g. in your Nextcloud) can hold summaries written for AI agents: <code>Agents/Career Agent/profile.md</code>, <code>experience/*.md</code> and <code>writing-style-da.md</code> / <code>writing-style-en.md</code>. With one, a local model writes with the whole picture in view. {% if agent and agent.configured %}Nothing found at the folder set below.{% else %}None found yet.{% endif %}</p>
+  <p class="small text-2">An <code>Agents</code> folder in the app's data folder can hold summaries written for AI agents: <code>Agents/Career Agent/profile.md</code>, <code>experience/*.md</code> and <code>writing-style-da.md</code> / <code>writing-style-en.md</code>. With one, a local model writes with the whole picture in view. {% if agent and agent.configured %}Nothing found at the folder set below.{% else %}None found yet.{% endif %}</p>
   {% endif %}
   <details style="margin-top:.6rem">
     <summary>Folder settings</summary>
     <form method="post" action="/knowledge/settings">
-      <div class="field"><label for="kfolder">Agent folder <span class="hint">· leave empty to use <code>Agents</code> in your Nextcloud folder</span></label>
-        <input id="kfolder" name="folder" type="text" value="{{ agent.setting if agent else '' }}" placeholder="~/Nextcloud/Agents"></div>
+      <div class="field"><label for="kfolder">Agent folder <span class="hint">· leave empty to use <code>Agents</code> in the app's data folder</span></label>
+        <input id="kfolder" name="folder" type="text" value="{{ agent.setting if agent else '' }}" placeholder="Agents in the data folder"></div>
       <label class="check"><input type="checkbox" name="use" value="1" {{ 'checked' if not agent or agent.use }}> <span>Use it when writing</span></label>
       <button class="btn small">Save</button>
     </form>
   </details>
-</section>
-
-<section class="card" id="watch" style="margin-bottom:1rem">
-  <div class="card-head"><h2>Keep in sync</h2>
-    {% if search %}<span class="small muted">Search: {% if search.available %}{{ search.embedded }}/{{ search.passages }} passages indexed by meaning{% else %}keywords only (<a href="/settings#search">add {{ search.model }}</a>){% endif %} · <a href="/search">Search your documents</a></span>{% endif %}</div>
-  <p class="small text-2">Watched folders are checked every 30 minutes. New files are read, changed files replace their old version (facts you've marked ✓ are kept), and deleted files stay in your database.</p>
-  {% if folders %}
-  <ul class="list" style="margin-bottom:.8rem">
-    {% for w in folders %}
-    <li>
-      <div class="grow">
-        <span class="title">{{ 'Nextcloud: ' if w.kind == 'webdav' }}{{ w.path }}{% if not w.enabled %} <span class="pill">paused</span>{% endif %}</span>
-        <span class="meta">{% if w.last_scan_at %}checked {{ w.last_scan_at|ago }} · {{ w.last_status or '' }}{% else %}not checked yet{% endif %}</span>
-        {% if w.last_error %}<div class="small" style="color:var(--bad)">{{ w.last_error }}</div>{% endif %}
-      </div>
-      <form method="post" action="/watch/{{ w.id }}/scan" class="inline"><button class="btn small">Check now</button></form>
-      <form method="post" action="/watch/{{ w.id }}/toggle" class="inline"><button class="btn small ghost">{{ 'Resume' if not w.enabled else 'Pause' }}</button></form>
-      <form method="post" action="/watch/{{ w.id }}/delete" class="inline" data-confirm="Stop watching this folder? Imported documents are kept."><button class="btn small ghost danger">Remove</button></form>
-    </li>
-    {% endfor %}
-  </ul>
-  {% endif %}
-  <div class="grid-2">
-    <form method="post" action="/watch/add">
-      <label for="wpath">Watch a folder on this Mac</label>
-      <input id="wpath" name="path" type="text" list="nc-folders" placeholder="{{ nextcloud[0] ~ '/Jobs' if nextcloud else '~/Nextcloud/Jobs' }}" required>
-      <datalist id="nc-folders">{% for n in nextcloud %}<option value="{{ n }}">{% endfor %}</datalist>
-      <p class="small text-2" style="margin:.4rem 0">{% if nextcloud %}Found your Nextcloud folder: <code>{{ nextcloud|join(', ') }}</code>. Pick the subfolders with your career documents rather than everything.{% else %}With the Nextcloud desktop app, files sync to a folder like <code>~/Nextcloud</code>. Watch the subfolders with your career documents.{% endif %}</p>
-      <button class="btn primary" data-busy="Adding…">Watch folder</button>
-    </form>
-    <details>
-      <summary>No desktop app? Connect Nextcloud directly</summary>
-      <form method="post" action="/watch/add-nextcloud">
-        <div class="field"><label for="ncurl">Folder address <span class="hint">· open the folder in Nextcloud in your browser and copy the address</span></label><input id="ncurl" name="url" type="url" placeholder="https://cloud.example.com/apps/files/?dir=/Jobs" required></div>
-        <div class="fields-2">
-          <div class="field"><label for="ncuser">Username</label><input id="ncuser" name="username" type="text" autocomplete="off" required></div>
-          <div class="field"><label for="ncpass">App password <span class="hint">· Nextcloud → Settings → Security</span></label><input id="ncpass" name="password" type="password" autocomplete="off" required></div>
-        </div>
-        <p class="small text-2">The app password is stored in your macOS Keychain. Files are copied into this app's data folder and read from there.</p>
-        <button class="btn" data-busy="Connecting…">Connect</button>
-      </form>
-    </details>
-  </div>
 </section>
 
 <section class="card">

@@ -16,8 +16,8 @@ from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse,
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import (adcheck, backup, brand, browser, collect, companies, compare, config, cvdata, cvrender, db, emails, exporter, history, ingest, insights, jobkinds, jobs, keychain, knowledge, llm, mailer,
-                profile, rank, redo, retrieval, review, settings, sources, tasks, todos, tracker, voice, watch, writer)
+from .. import (adcheck, backup, brand, browser, collect, companies, compare, config, cvdata, cvrender, db, emails, exporter, history, ingest, insights, jobkinds, jobs, keychain, knowledge, llm,
+                profile, rank, redo, retrieval, review, settings, sources, tasks, todos, tracker, voice, writer)
 from . import helpers
 from .. import health as data_health  # the app's own /health endpoint is named health
 from .. import suggestions
@@ -32,8 +32,6 @@ templates.env.globals["still_open_email"] = emails.still_open  # the ad notices 
 templates.env.globals["ad_uncertain"] = adcheck.uncertain
 templates.env.globals["kept_app"] = tracker.kept  # a sent application: its delete and dismiss buttons are greyed out
 templates.env.globals["kept_note"] = tracker.KEPT_NOTE
-templates.env.globals["mail_app"] = lambda: mailer.available()  # drafts in Apple Mail; on a server a mailto: link
-templates.env.globals["mailto"] = mailer.mailto
 
 
 def chosen_model(f: dict) -> dict:
@@ -109,6 +107,8 @@ async def local_guard(request: Request, call_next):
         origin = request.headers.get("origin")
         if origin and origin != "null" and not own_host(_hostname(origin)):
             return PlainTextResponse("Cross-site request blocked", status_code=403)
+    if not request.url.path.startswith("/static") and request.url.path != "/api/queue":  # /api/queue: ./agent run
+        tasks.seen()  # someone has the app open: the queue may work (Settings → Automation)
     return await call_next(request)
 
 
@@ -1043,40 +1043,6 @@ def cv_base_export(base_id: int, fmt: str):
     raise HTTPException(404)
 
 
-@app.post("/applications/{app_id}/mail")
-async def application_mail(request: Request, app_id: int):
-    a = need(tracker.app_with_job(app_id))
-    paths = await asyncio.to_thread(exporter.save_exports, a)
-    mail = emails.application(a)  # the same text the Send tab shows
-    try:
-        await asyncio.to_thread(mailer.create_draft, mail["subject"], mail["body"], mail["to"], paths)
-    except mailer.MailError as e:
-        return go(f"/applications/{app_id}?tab=send", err=str(e))
-    return go(f"/applications/{app_id}?tab=send", msg="A draft is open in Mail with both PDFs attached. Check it and press Send yourself.")
-
-
-@app.post("/applications/{app_id}/mail-followup")
-async def application_mail_followup(request: Request, app_id: int):
-    """The follow-up email as a draft in Mail. You press Send, then "I sent it"."""
-    mail = emails.followup(need(tracker.app_with_job(app_id)))
-    try:
-        await asyncio.to_thread(mailer.create_draft, mail["subject"], mail["body"], mail["to"], [])
-    except mailer.MailError as e:
-        return go(f"/applications/{app_id}?tab=timeline", err=str(e))
-    return go(f"/applications/{app_id}?tab=timeline", msg="The follow-up is open in Mail. Check it, press Send yourself, then mark it as sent here.")
-
-
-@app.post("/jobs/{job_id}/mail-ask")
-async def job_mail_ask(request: Request, job_id: int):
-    """The email asking whether the job is still open, as a draft in Mail. You press Send."""
-    mail = emails.still_open(need(jobs.get(job_id)))
-    try:
-        await asyncio.to_thread(mailer.create_draft, mail["subject"], mail["body"], mail["to"], [])
-    except mailer.MailError as e:
-        return go(back(request, f"/jobs/{job_id}"), err=str(e))
-    return go(back(request, f"/jobs/{job_id}"), msg="The email is open in Mail. Check it and press Send yourself.")
-
-
 @app.post("/applications/{app_id}/status")
 async def application_status(request: Request, app_id: int):
     f = await form(request)
@@ -1304,8 +1270,6 @@ def profile_page(request: Request, tab: str = "about"):
                   baseline=settings.get("style_stats") or {}, exemplars=voice.exemplars(None, 99999),
                   style_locked=settings.get("state").get("style_locked"), busy=busy, metrics=voice.METRICS,
                   style_error=tasks.last_error("style"), outcome_labels=profile.OUTCOME_LABELS,
-                  folders=db.q("SELECT * FROM watched_folders ORDER BY id"),
-                  nextcloud=watch.nextcloud_candidates() if tab == "documents" else [],
                   search=retrieval.status() if tab == "documents" else None,
                   agent=knowledge.status() if tab == "documents" else None)
 
@@ -1590,10 +1554,6 @@ def insights_page(request: Request):
 @app.get("/settings")
 def settings_page(request: Request):
     st = llm.status()
-    bk = backup.status()
-    bk_error = tasks.last_error("backup")  # an automatic backup that failed, unless one has worked since
-    if bk_error and (bk_error["finished_at"] or "") <= bk["last_at"]:
-        bk_error = None
     return render(request, "settings.html", st=st, cfg=settings.get("llm"), auto=settings.get("automation"),
                   w=settings.get("writing"),
                   sources=db.q("SELECT * FROM sources ORDER BY id"), source_kinds=sources.KINDS,
@@ -1608,7 +1568,7 @@ def settings_page(request: Request):
                   model_groups=llm.model_choices(),
                   claude_code_models=llm.plan.choices()[0], claude_code_earlier=llm.plan.choices()[1],
                   claude_plan=llm.plan.status(), claude_plan_busy=tasks.active(ref="claude-models"), redo_kinds=redo.KINDS, redo_counts={k: len(v) for k, v in redo.candidates().items()},
-                  models_used=redo.models_used(), backup=bk, backup_busy=tasks.active(ref="backup"), backup_error=bk_error)
+                  models_used=redo.models_used())
 
 
 def _save_models(f: dict) -> None:
@@ -1703,6 +1663,7 @@ async def settings_automation(request: Request):
         "auto_draft_daily_cap": num("auto_draft_daily_cap", 5, 0, 50),
         "followup_days": num("followup_days", 10, 1, 90), "ghost_days": num("ghost_days", 30, 7, 365),
         "notifications": bool(f.get("notifications")), "on_hold": bool(f.get("on_hold")),
+        "only_while_open": bool(f.get("only_while_open")),
     })
     if not tasks.on_hold():
         tasks.catch_up()
@@ -1792,48 +1753,6 @@ async def knowledge_settings(request: Request):
         return go("/profile?tab=documents#agents", err=f"Folder not found: {path}")
     settings.update("knowledge", {"folder": path, "use": bool(f.get("use"))})
     return go("/profile?tab=documents#agents", msg="Agent folder settings saved.")
-
-
-@app.post("/watch/add")
-async def watch_add(request: Request):
-    f = await form(request)
-    try:
-        folder_id = await asyncio.to_thread(watch.add_local, f.get("path", ""))
-    except watch.WatchError as e:
-        return go("/profile?tab=documents#watch", err=str(e))
-    tasks.enqueue("scan_folder", {"folder_id": folder_id}, ref=f"watch:{folder_id}")
-    return go("/profile?tab=documents#watch", msg="Watching the folder. Reading what's in it now…")
-
-
-@app.post("/watch/add-nextcloud")
-async def watch_add_nextcloud(request: Request):
-    f = await form(request)
-    try:
-        folder_id = await asyncio.to_thread(watch.add_webdav, f.get("url", ""), f.get("username", ""), f.get("password", ""))
-    except watch.WatchError as e:
-        return go("/profile?tab=documents#watch", err=str(e))
-    except Exception as e:  # noqa: BLE001 - Keychain problems
-        return go("/profile?tab=documents#watch", err=f"Couldn't store the app password: {e}")
-    tasks.enqueue("scan_folder", {"folder_id": folder_id}, ref=f"watch:{folder_id}")
-    return go("/profile?tab=documents#watch", msg="Connected. Fetching your documents from Nextcloud…")
-
-
-@app.post("/watch/{folder_id}/scan")
-def watch_scan(request: Request, folder_id: int):
-    tasks.enqueue("scan_folder", {"folder_id": folder_id}, ref=f"watch:{folder_id}")
-    return go("/profile?tab=documents#watch", msg="Checking for new and changed files…")
-
-
-@app.post("/watch/{folder_id}/toggle")
-def watch_toggle(request: Request, folder_id: int):
-    db.ex("UPDATE watched_folders SET enabled = 1 - enabled WHERE id = ?", (folder_id,))
-    return go("/profile?tab=documents#watch")
-
-
-@app.post("/watch/{folder_id}/delete")
-def watch_delete(request: Request, folder_id: int):
-    watch.remove(folder_id)
-    return go("/profile?tab=documents#watch", msg="Stopped watching. Documents already imported are kept.")
 
 
 @app.get("/search")
@@ -1968,54 +1887,6 @@ def settings_backup(request: Request):
         data = target.read_bytes()
     name = f"career-agent-backup-{datetime.now().strftime('%Y-%m-%d')}.zip"
     return Response(data, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{name}"'})
-
-
-def _save_backup(f: dict) -> tuple[bool, str]:
-    """Save the backup settings from the form. Returns (whether the folder changed, a problem or "")."""
-    folder = (f.get("folder") or "").strip()
-    if folder:
-        try:
-            folder = str(backup.check_folder(folder))
-        except backup.BackupError as e:
-            return False, str(e)
-
-    def num(key: str, default: int, lo: int, hi: int) -> int:
-        try:
-            return max(lo, min(hi, int(f.get(key) or default)))
-        except ValueError:
-            return default
-
-    before = settings.get("backup")
-    settings.update("backup", {"enabled": bool(f.get("enabled")), "folder": folder, "every_days": num("every_days", 7, 1, 365),
-                               "mode": f.get("mode") if f.get("mode") in backup.MODES else "accumulate",
-                               "keep": num("keep", 0, 0, 1000)})
-    return folder != (before.get("folder") or ""), ""
-
-
-@app.post("/settings/backup/save")
-async def settings_backup_save(request: Request):
-    changed, problem = _save_backup(await form(request))
-    if problem:
-        return go("/settings#backup", err=f"Not saved: {problem}")
-    cfg = settings.get("backup")
-    if changed and cfg["folder"] and cfg["enabled"]:
-        tasks.enqueue("backup", {}, ref="backup")
-        return go("/settings#backup", msg="Saved. Making the first backup in that folder now…")
-    return go("/settings#backup", msg="Backup settings saved.")
-
-
-@app.post("/settings/backup/run")
-async def settings_backup_run(request: Request):
-    """Save what's in the form, then back up right away (not behind a long model task in the queue)."""
-    _, problem = _save_backup(await form(request))
-    if problem:
-        return go("/settings#backup", err=f"Not backed up: {problem}")
-    try:
-        result = await asyncio.to_thread(backup.run)
-    except backup.BackupError as e:
-        return go("/settings#backup", err=str(e))
-    gone = f" Removed {len(result['removed'])} older backup{'s' if len(result['removed']) != 1 else ''}." if result["removed"] else ""
-    return go("/settings#backup", msg=f"Backed up to {result['file']} ({result['size']}).{gone}")
 
 
 @app.get("/tasks")

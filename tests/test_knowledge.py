@@ -8,7 +8,7 @@ import zipfile
 
 import pytest
 
-from career_agent import db, ingest, knowledge, profile, retrieval, settings, watch, writer
+from career_agent import db, ingest, knowledge, profile, retrieval, settings, writer
 
 from .conftest import APPLICATION_TEXT, CV_TEXT, approve_waiting
 
@@ -158,15 +158,14 @@ def test_the_agent_folder_is_never_imported_as_documents(folder, tmp_path):
     result = ingest.import_folder(folder)
     names = {r["filename"] for r in db.q("SELECT filename FROM documents")}
     assert names == {"CV.txt", "Ansøgning.txt", "Old template letter.txt"} and len(result["imported"]) == 3
-    assert not any("Agents" in str(p) for p in watch._iter_files(folder))
     refused = ingest.import_folder(folder / "Agents")
     assert not refused["imported"] and "agent folder" in refused["errors"][0][1]
 
-    # A copy somewhere else (a backup, a WebDAV mirror) is recognised by its shape.
+    # A copy somewhere else (a backup) is recognised by its shape.
     copy = tmp_path / "Backup" / "Agents" / "Career Agent"
     copy.mkdir(parents=True)
     (copy / "profile.md").write_text("# Copy\nA copy of the profile, long enough to import.", encoding="utf-8")
-    assert not list(watch._iter_files(tmp_path / "Backup"))
+    assert not ingest.import_folder(tmp_path / "Backup")["imported"]
 
 
 def _pptx(slides: list[str], notes: dict[int, str]) -> bytes:

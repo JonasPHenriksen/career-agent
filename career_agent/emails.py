@@ -3,7 +3,7 @@ and a follow-up when they haven't answered. Each comes with who to send it to.
 
 They're short, plain templates in the application's language (Danish or English), so they're there at once without
 a model; the follow-up can also be written in your voice by a model (Timeline tab), and then that one is shown.
-Nothing is sent: you copy the text, or open it as a draft in Mail and press Send yourself."""
+Nothing is sent: you copy each field into whatever email program you use and press Send yourself."""
 from __future__ import annotations
 
 import re

@@ -9,6 +9,12 @@
     const reloadOnDone = el.dataset.reload !== "false";
     const tick = async () => {
       if (!document.body.contains(el)) return;
+      // Not while the tab is hidden: a page left open in the background doesn't count as using the app, so the
+      // server's queue (Settings → Automation, "Work only while the app is open") waits until you look again.
+      if (document.hidden) {
+        document.addEventListener("visibilitychange", () => setTimeout(tick, 50), { once: true });
+        return;
+      }
       try {
         const r = await fetch(url, { headers: { "X-Poll": "1" }, cache: "no-store" });
         if (r.headers.get("X-Done") === "1") {

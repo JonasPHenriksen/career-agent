@@ -15,7 +15,7 @@ import time
 import traceback
 from datetime import datetime, timedelta, timezone
 
-from . import backup, db, history, settings
+from . import db, history, settings
 
 log = logging.getLogger("career_agent.tasks")
 
@@ -75,7 +75,7 @@ def enqueue(kind: str, payload: dict | None = None, ref: str | None = None, dedu
 
 
 def _handlers() -> dict:
-    from . import adcheck, collect, companies, cvdata, health, jobs, openapps, profile, retrieval, review, sources, tracker, voice, watch, writer
+    from . import adcheck, collect, companies, cvdata, health, jobs, openapps, profile, retrieval, review, sources, tracker, voice, writer
     from .llm import plan as llm_plan
 
     def wait_for_analyses() -> None:
@@ -131,7 +131,6 @@ def _handlers() -> dict:
         "poll_source": lambda p: sources.poll(p["source_id"]),
         "collect_jobs": collect.store,
         "maintenance": maintenance,
-        "scan_folder": lambda p: watch.scan(p["folder_id"]),
         "embed_index": lambda p: retrieval.embed_pending(),
         "pull_model": lambda p: _pull_model(p["model"]),
         "build_cv_base": lambda p: _then_check_base(cvdata.build_base(p["doc_id"])),
@@ -139,7 +138,6 @@ def _handlers() -> dict:
         "place_answers": review.place_task,
         "read_voice": voice.read_task,
         "rescreen_jobs": lambda p: sources.rescreen(p.get("job_ids")),
-        "backup": lambda p: _backup(),
         "check_claude_models": lambda p: llm_plan.check(),
         "size_companies": lambda p: companies.judge_sizes(),
         "check_ads": lambda p: adcheck.check_many(p.get("job_ids")),
@@ -148,16 +146,6 @@ def _handlers() -> dict:
         "employer_fit": lambda p: openapps.fit(p["company_id"]),
         "recheck_repeats": lambda p: {str(i): jobs.recheck_repeat(i) for i in p.get("job_ids") or []},
     }
-
-
-def _backup() -> dict:
-    from . import notify
-
-    try:
-        return backup.run()
-    except Exception as e:
-        notify.send("Backup failed", str(e))
-        raise
 
 
 def _then_check_base(result: dict) -> dict:
@@ -433,23 +421,47 @@ def _again(kind: str, payload: dict, ref: str) -> bool:
 
 
 def on_hold() -> bool:
-    """Automatic work is on hold (Settings → Automation): job sources and watched folders aren't checked and
+    """Automatic work is on hold (Settings → Automation): job sources aren't checked and
     unfinished work isn't picked up, so starting the app uses no model. What you start by hand still runs."""
     return bool(settings.get("automation").get("on_hold"))
 
 
+# Someone is using the app while a browser has one of its pages open and in view: every page polls the task
+# indicator every few seconds, and the poll stops while the tab is hidden (app.js). The app runs all day on a server,
+# but its work (models, job sites) waits until someone is there (Settings → Automation, on by default).
+AWAY_AFTER = 5 * 60  # seconds without a request from a browser before the queue stops starting work
+_seen_at: float | None = None  # time.monotonic() of the last request from a browser
+
+
+def seen() -> None:
+    """A browser asked for a page: someone is here. Coming back wakes the queue at once."""
+    global _seen_at
+    was_away = not someone_here()
+    _seen_at = time.monotonic()
+    if was_away:
+        _wake.set()
+
+
+def someone_here() -> bool:
+    return _seen_at is not None and time.monotonic() - _seen_at < AWAY_AFTER
+
+
+def waits_for_you() -> bool:
+    """Nobody has the app open and Settings → Automation says to work only then: the queue starts nothing (no
+    model, no job site). What is running finishes; what is queued waits, and the scheduler still queues what's due,
+    so it all starts when you open the app."""
+    return bool(settings.get("automation").get("only_while_open", True)) and not someone_here()
+
+
 def queue_due() -> int:
-    """Queue the job sources and watched folders whose time has come. Nothing while automatic work is on hold."""
-    from . import sources, watch
+    """Queue the job sources whose time has come. Nothing while automatic work is on hold."""
+    from . import sources
 
     if on_hold():
         return 0
     n = 0
     for src in sources.due():
         enqueue("poll_source", {"source_id": src["id"]}, ref=f"source:{src['id']}")
-        n += 1
-    for folder in watch.due():
-        enqueue("scan_folder", {"folder_id": folder["id"]}, ref=f"watch:{folder['id']}")
         n += 1
     return n
 
@@ -530,7 +542,7 @@ async def worker_loop(stop: asyncio.Event) -> None:
     running: set[asyncio.Task] = set()
     while not stop.is_set():
         try:
-            slots = concurrency() - len(running)
+            slots = 0 if waits_for_you() else concurrency() - len(running)
             rows = db.q("SELECT * FROM tasks WHERE status = 'queued' AND (run_after IS NULL OR run_after <= ?) "
                         "ORDER BY id LIMIT 200", (db.now(),)) if slots > 0 else []
             if rows:
@@ -573,7 +585,7 @@ def _in_history(context: str, fn, *args):
 
 async def scheduler_loop(stop: asyncio.Event) -> None:
     """Checks sources when due, checks that the ads you care about are still up, marks ghosted applications, sends a
-    morning digest, makes the weekly backup, and keeps the list of Claude models your plan offers up to date."""
+    morning digest, keeps a daily copy of the database, and keeps the list of Claude models your plan offers up to date."""
     from . import adcheck, health, tracker
     from .llm import plan as llm_plan
 
@@ -581,9 +593,12 @@ async def scheduler_loop(stop: asyncio.Event) -> None:
         try:
             with history.op("Checking what's due"):
                 queue_due()
-            if backup.due():  # also while automatic work is on hold: it uses no model
-                backup.mark_tried()
-                enqueue("backup", {}, ref="backup")
+            # A consistent copy of the database once a day, also while nobody uses the app: the server's own
+            # backups copy the data folder, and a copy of the live database taken mid-write may not open.
+            try:
+                await asyncio.to_thread(history.daily_copy)
+            except Exception:  # noqa: BLE001 - a full disk mustn't stop the rest of the schedule
+                log.exception("daily copy of the database failed")
             state = settings.get("state")
             now_local = datetime.now()
             last_maint = db.parse_ts(state.get("last_maintenance"))

@@ -1,17 +1,15 @@
 """Running on a Linux server behind a proxy with a login: the extra host names, notifications through a command,
-the letter fonts that stand in for Arial and Georgia, and mailto: links instead of Apple Mail drafts."""
+and the letter fonts that stand in for Arial and Georgia."""
 from __future__ import annotations
 
 import sys
 import time
-from urllib.parse import parse_qs, unquote, urlsplit
 
 from fastapi.testclient import TestClient
 
-from career_agent import config, exporter, mailer, notify, settings, tracker
+from career_agent import config, exporter, notify, settings
 from career_agent.web.app import app
 
-from .test_web import _seed
 
 
 def test_host_names_from_the_setting_lose_ports_and_brackets():
@@ -75,32 +73,3 @@ def test_letter_fonts_fall_back_to_the_ones_drawn_to_the_same_measurements(tmp_p
         assert exporter.font_files("serif") is None, "half a Gelasio isn't a font set"
     finally:
         exporter._font_index.cache_clear()
-
-
-def test_mailto_link_carries_address_subject_and_text():
-    link = mailer.mailto({"to": "job@finpay.dk", "subject": "Ansøgning: Product Owner & co",
-                          "body": "Kære Mette\n\nVedhæftet.\nSara"})
-    parts = urlsplit(link)
-    assert parts.scheme == "mailto" and unquote(parts.path) == "job@finpay.dk"
-    q = parse_qs(parts.query)
-    assert q["subject"] == ["Ansøgning: Product Owner & co"]
-    assert q["body"] == ["Kære Mette\r\n\r\nVedhæftet.\r\nSara"]
-    assert "+" not in parts.query, "spaces as %20: some mail apps show a + literally"
-    assert mailer.mailto({"subject": "Hej", "body": ""}).startswith("mailto:?subject=Hej")
-
-
-def test_on_a_server_the_send_tab_offers_mailto_instead_of_mail_drafts(fake, monkeypatch):
-    _, job_id, app_id = _seed()
-    c = TestClient(app)
-    monkeypatch.setattr(mailer, "available", lambda: True)
-    mac = c.get(f"/applications/{app_id}?tab=send").text
-    assert f'action="/applications/{app_id}/mail"' in mac and 'href="mailto:' not in mac
-    tracker.add_event(app_id, "applied")
-    assert "/mail-followup" in c.get(f"/applications/{app_id}?tab=timeline").text
-
-    monkeypatch.setattr(mailer, "available", lambda: False)
-    server = c.get(f"/applications/{app_id}?tab=send").text
-    assert f'action="/applications/{app_id}/mail"' not in server
-    assert 'href="mailto:' in server and "Open an email" in server
-    timeline = c.get(f"/applications/{app_id}?tab=timeline").text
-    assert "/mail-followup" not in timeline and "Open in your email app" in timeline
