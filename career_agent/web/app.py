@@ -12,9 +12,10 @@ from pathlib import Path
 from urllib.parse import quote, urlencode, urlparse
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from markupsafe import escape
 
 from .. import (adcheck, backup, brand, browser, collect, companies, compare, config, cvdata, cvrender, db, emails, exporter, history, ingest, insights, jobkinds, jobs, keychain, knowledge, llm,
                 profile, rank, redo, retrieval, review, settings, sources, tasks, todos, tracker, voice, writer)
@@ -95,6 +96,13 @@ def _hostname(url: str) -> str | None:
         return None
 
 
+def _netloc(url: str) -> str:
+    try:
+        return urlparse(url).netloc.lower()
+    except ValueError:
+        return ""
+
+
 @app.middleware("http")
 async def local_guard(request: Request, call_next):
     """Only answer requests addressed to this computer (or the proxy names in CAREER_AGENT_HOSTS), and refuse
@@ -103,9 +111,11 @@ async def local_guard(request: Request, call_next):
     if "@" in host or "/" in host or not own_host(_hostname("//" + host)):
         return PlainTextResponse("Forbidden host", status_code=403)
     # The Collect jobs bookmark posts from the job site's own tab; /collect/take checks the bookmark's key instead.
+    # The whole origin must be the address this request came to, port included: on a server, another site on another
+    # port of the same machine (and its login cookie, which browsers share across ports) mustn't post here.
     if request.method not in ("GET", "HEAD", "OPTIONS") and request.url.path != "/collect/take":
         origin = request.headers.get("origin")
-        if origin and origin != "null" and not own_host(_hostname(origin)):
+        if origin and origin != "null" and not (own_host(_hostname(origin)) and _netloc(origin) == host.lower()):
             return PlainTextResponse("Cross-site request blocked", status_code=403)
     if not request.url.path.startswith("/static") and request.url.path != "/api/queue":  # /api/queue: ./agent run
         tasks.seen()  # someone has the app open: the queue may work (Settings → Automation)
@@ -1786,11 +1796,20 @@ def collect_page(request: Request):
     return render(request, "collect.html", result=None)
 
 
+def _bare_page(message: str, status_code: int = 200) -> HTMLResponse:
+    """A page with the message alone: no menu, no counts, no undo. For /collect/take, the one address the server's
+    login lets through, so nothing of yours shows to someone who isn't logged in."""
+    return HTMLResponse(
+        f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, '
+        f'initial-scale=1"><title>Collect jobs · {escape(config.APP_NAME)}</title><link rel="stylesheet" '
+        f'href="/static/app.css?v={STATIC_V}"></head><body><main class="main" style="max-width:40rem;margin:3rem auto;'
+        f'padding:0 1rem"><p>{escape(message)}</p></main></body></html>', status_code=status_code)
+
+
 @app.get("/collect/take")
 def collect_take_without_page(request: Request):
     # A browser that opened the new tab without sending the page along (or a reload of the result).
-    return render(request, "collect.html", result={"ok": False, "message": "The page didn't come along. Go back to "
-                  "the job site and click the Collect jobs bookmark again."})
+    return _bare_page("The page didn't come along. Go back to the job site and click the Collect jobs bookmark again.")
 
 
 @app.post("/collect/take")
@@ -1800,8 +1819,8 @@ async def collect_take(request: Request):
     # A long results page is several MB, past the 1 MB a form field may be by default; collect.receive has the limit.
     f = await request.form(max_part_size=collect.MAX_POST)
     if not collect.token_ok(f.get("token") if isinstance(f.get("token"), str) else None):
-        return render(request, "collect.html", result={"ok": False, "message": "This bookmark is out of date. "
-                      "Remove it, and drag the Collect jobs button from Settings → Job sources to your Favourites bar again."})
+        return _bare_page("This bookmark is out of date. Remove it, and drag the Collect jobs button from Settings → "
+                          "Job sources to your Favourites bar again.", status_code=403)
     html, page_url = f.get("html"), f.get("url")
     try:
         if not isinstance(html, str) or not isinstance(page_url, str):

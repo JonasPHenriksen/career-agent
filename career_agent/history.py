@@ -141,7 +141,9 @@ def attach(conn: sqlite3.Connection) -> None:
         skip_old = skip_new.replace("NEW.", "OLD.")
         changed = " OR ".join(f"OLD.{_q(c)} IS NOT NEW.{_q(c)}" for c in cols)
         upd_when = f" WHEN ({changed})" + (skip_new.replace(" WHEN", " AND") if skip_new else "")
-        insert = f"INSERT INTO main.changes (op_id, at, tbl, row_key, action, before, after) VALUES (history_op(), {now}, '{table}'"
+        # `changes`, not `main.changes`: SQLite before 3.47 or so (Debian 13's 3.46) refuses a qualified table name in a
+        # trigger's INSERT. A TEMP trigger finds the plain name in main, since there is no temp.changes.
+        insert = f"INSERT INTO changes (op_id, at, tbl, row_key, action, before, after) VALUES (history_op(), {now}, '{table}'"
         for name, sql in (
             ("ins", f"AFTER INSERT ON main.{_q(table)}{skip_new} BEGIN {insert}, NEW.{_q(pk)}, 'insert', NULL, {_obj(cols, 'NEW')}); END"),
             ("upd", f"AFTER UPDATE ON main.{_q(table)}{upd_when} BEGIN {insert}, OLD.{_q(pk)}, 'update', "

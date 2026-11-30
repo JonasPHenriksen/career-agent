@@ -204,7 +204,9 @@ def test_the_bookmark_posts_from_the_job_site_and_needs_its_key(fake):
     body = {"url": "https://www.jobindex.dk/jobsoegning/it?radius=50", "html": JOBINDEX_PAGE}
 
     no_key = c.post("/collect/take", data=body, headers=site)
-    assert no_key.status_code == 200 and "out of date" in no_key.text
+    assert no_key.status_code == 403 and "out of date" in no_key.text
+    assert 'class="nav"' not in no_key.text and "Automatic work" not in no_key.text, \
+        "the server's login lets this address through: a wrong key shows nothing of yours"
     wrong = c.post("/collect/take", data={**body, "token": "guess"}, headers=site)
     assert "out of date" in wrong.text and db.scalar("SELECT COUNT(*) FROM tasks") == 0
 

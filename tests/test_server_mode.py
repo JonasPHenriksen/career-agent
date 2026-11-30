@@ -36,6 +36,12 @@ def test_proxy_names_get_through_and_others_still_dont(fake, monkeypatch):
     bad = c.post("/profile/about", data={"name": "x"}, follow_redirects=False,
                  headers={"host": "server.local:8446", "origin": "https://evil.example.com"})
     assert bad.status_code == 403
+    other_port = c.post("/profile/about", data={"name": "x"}, follow_redirects=False,
+                        headers={"host": "server.local:8446", "origin": "https://server.local:8081"})
+    assert other_port.status_code == 403, "another site on another port of the same server can't post here"
+    local = c.post("/profile/about", data={"name": "Sara Lund"}, follow_redirects=False,
+                   headers={"host": "127.0.0.1:8765", "origin": "http://127.0.0.1:8765"})
+    assert local.status_code == 303, "on the Mac, the page's own posts still go through"
 
 
 def test_notifications_go_through_the_command_when_one_is_set(fake, tmp_path, monkeypatch):
