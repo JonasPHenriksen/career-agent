@@ -127,6 +127,44 @@ def pick_jobs(links: list[dict], header: str, system: str = PAGE_SYSTEM) -> list
     return items
 
 
+PAGE_READS_PER_DAY = 60  # the model picking job links off pages that changed, across all page and career sources
+
+
+def page_signature(html: str, page_url: str) -> str:
+    """What a page's links are, as one short string: the same links, the same jobs."""
+    import hashlib
+
+    urls = sorted({link["url"] for link in fetch.page_links(html, page_url, limit=1000)})
+    return hashlib.sha1("\n".join(urls).encode()).hexdigest()
+
+
+def collect_site(url: str) -> bool:
+    from . import collect
+
+    return bool(collect.site_for(url))
+
+
+def _page_read_allowed() -> bool:
+    """One more page for the model today? Counts it when so."""
+    from datetime import date
+
+    s = settings.get("state")
+    today = date.today().isoformat()
+    n = s.get("page_reads_count", 0) if s.get("page_reads_day") == today else 0
+    if n >= PAGE_READS_PER_DAY:
+        return False
+    settings.update("state", {"page_reads_day": today, "page_reads_count": n + 1})
+    return True
+
+
+def _career_page(url: str) -> tuple[str, str] | None:
+    """An employer's career page as a browser shows it: most are built in the browser or show their jobs in a frame
+    from a recruitment system (HR-Manager, Emply, Teamtailor, hr-on). None when the browser can't open it."""
+    from . import browser
+
+    return browser.render(url)
+
+
 def _page_items(html: str, page_url: str) -> list[dict]:
     from . import collect  # collect imports this module
 
@@ -427,25 +465,45 @@ def poll(source_id: int) -> dict:
     try:
         problem = robots.check(src["url"])
         if problem:
+            from . import access
+
+            access.record(src["url"], "robots", problem)
             # The site's rules won't change by asking again every few hours: the source is switched off, and says
             # why. Collect that site with the bookmark instead, or switch it on again if its rules change.
             db.update("sources", source_id, {"enabled": 0, "last_status": "error",
                                              "last_error": f"{problem} Switched off, so it isn't tried again."[:1000]})
             return {"skipped": "switched off: the site doesn't let robots read it"}
-        resp = None
+        resp, html, final, sig = None, "", src["url"], None
         if src["kind"] == "workday":
             is_feed, items = False, _workday_items(src["url"], src["name"])
         else:
-            resp = fetch.get(src["url"])
-            is_feed = src["kind"] == "rss" or fetch.looks_like_feed(resp)
-            items = _rss_items(resp.content, src["url"]) if is_feed else _page_items(resp.text, str(resp.url))
+            shown = _career_page(src["url"]) if src["kind"] == "career" else None
+            if shown:
+                is_feed, (final, html) = False, shown
+            else:
+                resp = fetch.get(src["url"])
+                is_feed = src["kind"] == "rss" or fetch.looks_like_feed(resp)
+                html, final = resp.text, str(resp.url)
+            if is_feed:
+                items = _rss_items(resp.content, src["url"])
+            else:
+                # The model picks the job links only when the page's links have changed since the last look, and
+                # never more than PAGE_READS_PER_DAY times a day (2026-11-30: it read every page every 6 hours).
+                sig = page_signature(html, final)
+                if sig == src["page_hash"]:
+                    db.update("sources", source_id, {"last_status": "unchanged since the last look", "last_error": None})
+                    return {"listings": 0, "new": 0, "kept": 0, "unchanged": True}
+                if not collect_site(final) and not _page_read_allowed():
+                    db.update("sources", source_id, {"last_status": "waiting: today's page reads are used up"})
+                    return {"listings": 0, "new": 0, "kept": 0, "waiting": True}
+                items = _page_items(html, final)
         seen: set[str] = set()
         fresh = _unseen(items, seen)
         listings = len(items)
         # A results page that spreads its jobs over several pages: follow its own page links while they still
         # show something new (the first check reads them all; later ones stop at the first page with nothing new).
-        if resp is not None and not is_feed:
-            for more_url in next_pages(resp.text, str(resp.url))[:MAX_PAGES - 1]:
+        if html and not is_feed:
+            for more_url in next_pages(html, final)[:MAX_PAGES - 1]:
                 if not fresh or len(fresh) >= MAX_NEW_PER_RUN or not robots.allowed(more_url):
                     break
                 time.sleep(PAGE_PAUSE)
@@ -482,7 +540,7 @@ def poll(source_id: int) -> dict:
         for i in range(0, len(fresh), TRIAGE_BATCH):
             kept += _screen_and_store(fresh[i:i + TRIAGE_BATCH], source_id)
         status = f"{listings} listings, {len(fresh)} new, {kept} kept for review"
-        db.update("sources", source_id, {"last_status": status, "last_error": None,
+        db.update("sources", source_id, {"last_status": status, "last_error": None, "page_hash": sig,
                                          "jobs_found": (src["jobs_found"] or 0) + kept})
         return {"listings": listings, "new": len(fresh), "kept": kept}
     except (fetch.FetchError, llm.LLMError) as e:

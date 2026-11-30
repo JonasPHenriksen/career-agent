@@ -405,6 +405,19 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE applications ADD COLUMN revision TEXT;
     """,
+    # 18: sites the app can't read (access.py), and whether a page source's page has changed (sources.poll)
+    """
+    CREATE TABLE IF NOT EXISTS site_access (
+      host        TEXT PRIMARY KEY,
+      reason      TEXT NOT NULL,
+      detail      TEXT,
+      sample_url  TEXT,
+      found_at    TEXT NOT NULL,
+      checked_at  TEXT,
+      recheck_at  TEXT
+    );
+    ALTER TABLE sources ADD COLUMN page_hash TEXT;
+    """,
 ]
 
 

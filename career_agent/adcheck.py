@@ -122,6 +122,9 @@ def page_state(url: str, title: str | None, company: str | None = None) -> tuple
     """("open" | "gone" | "unknown", what was found) for one address of an ad. When the plain page doesn't tell, it
     is opened in a real browser and judged again, and as a last step the model reads it (browser.py)."""
     if not robots.allowed(url):
+        from . import access
+
+        access.record(url, "robots", robots.check(url) or "")
         return "unknown", f"{_host(url)} asks robots not to read it"
     try:
         r = fetch.get(url)

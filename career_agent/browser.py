@@ -49,6 +49,10 @@ def render(url: str) -> tuple[str, str] | None:
     say no, or the page won't load. Runs in a worker thread (never inside the web server's event loop)."""
     if not url or not robots.allowed(url):
         return None
+    from . import access
+
+    if access.closed(url):  # a site that showed it won't be read: not opened again until its next look
+        return None
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
@@ -78,25 +82,30 @@ def render(url: str) -> tuple[str, str] | None:
 _NOT_CONTENT = ("recaptcha", "cookiebot", "consent", "googletagmanager", "doubleclick", "about:blank")
 
 
-_INJECT = """texts => {
+_INJECT = """frames => {
   const host = document.querySelector('main') || document.querySelector('article') || document.body;
-  for (const text of texts) { const d = document.createElement('div'); d.setAttribute('data-frame', ''); d.innerText = text; host.appendChild(d); }
+  for (const [text, links] of frames) {
+    const d = document.createElement('div'); d.setAttribute('data-frame', ''); d.innerText = text; host.appendChild(d);
+    for (const [href, label] of links) { const a = document.createElement('a'); a.href = href; a.innerText = label; d.appendChild(a); }
+  }
 }"""
 
 
-def _frame_texts(page) -> list[str]:
-    """The text of the pages embedded in the page: many career sites show the ad in a frame from their recruitment
-    system (Au2mate's ads come from recruit.hr-on.com), which the page's own HTML doesn't contain (2026-11-29)."""
+def _frame_texts(page) -> list[list]:
+    """The text and links of the pages embedded in the page, [[text, [[href, label]…]]…]: many career sites show the
+    ad, or their list of jobs, in a frame from their recruitment system (Au2mate's ads come from recruit.hr-on.com),
+    which the page's own HTML doesn't contain (2026-11-29)."""
     out = []
     for f in page.frames[1:]:
         if not f.url.startswith("http") or any(n in f.url for n in _NOT_CONTENT):
             continue
         try:
             text = f.inner_text("body", timeout=3000).strip()
+            links = f.eval_on_selector_all("a[href]", "els => els.map(e => [e.href, (e.innerText || '').trim()])")
         except Exception:  # noqa: BLE001 - a frame that went away or has no body
             continue
-        if len(text) > 200:
-            out.append(text)
+        if len(text) > 200 or links:
+            out.append([text, [[h, t[:200]] for h, t in links if h.startswith("http")][:300]])
     return out
 
 

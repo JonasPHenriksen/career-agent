@@ -38,6 +38,13 @@
   <h2>Job sources</h2>
   <p class="small muted">Most sources are scripts reading a feed or a page, and sites change without warning. Every {{ review_days }} days a to-do asks you to review them with Claude Code, which can also look for new ones.</p>
   {{ rule_list(sources) }}
+  <h3 id="closed" style="margin:1rem 0 .3rem">Sites the app can't read</h3>
+  <p class="small muted">Skipped by reading, the ad check and discovery, and looked at again now and then (a page fetch, never the model). A site's robots rules are still asked every time.</p>
+  {% if sites %}
+  <ul class="small" style="margin:0;padding-left:1.1rem">
+    {% for s in sites %}<li><strong>{{ s.host }}</strong> {{ site_reasons.get(s.reason, s.reason) }} <span class="muted">· since {{ s.found_at[:10] }} · next look {{ (s.recheck_at or '')[:10] }}{% if s.detail %} · {{ s.detail }}{% endif %}</span></li>{% endfor %}
+  </ul>
+  {% else %}<p class="small muted">None.</p>{% endif %}
 </section>
 
 <section class="card" id="proof" style="margin-bottom:1rem">

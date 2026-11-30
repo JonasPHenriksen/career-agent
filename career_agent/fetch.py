@@ -57,9 +57,16 @@ def _retry_after(r: httpx2.Response, default: float) -> float:
         return default
 
 
-def get(url: str, timeout: float = 25) -> httpx2.Response:
+def get(url: str, timeout: float = 25, skip_closed: bool = True) -> httpx2.Response:
     if urlparse(url).scheme not in ("http", "https"):
         raise FetchError("Only http(s) links can be fetched.")
+    if skip_closed:  # a site on the list of sites the app can't read is not knocked on again (access.py)
+        from . import access
+
+        row = access.closed(url)
+        if row:
+            raise FetchError(f"Not read: {access.why(row)}. It's on the list of sites the app can't read "
+                             "(Data checks); open the ad in your browser and paste its text if you want it.")
     for wait in (*SLOW_DOWN_WAITS, None):
         _pace(url)
         try:
@@ -76,6 +83,9 @@ def get(url: str, timeout: float = 25) -> httpx2.Response:
             raise FetchError("The site asked robots to slow down (HTTP 429). It will be tried again later.", later=True)
         time.sleep(_retry_after(r, wait))
     if r.status_code in (401, 403, 999):
+        from . import access
+
+        access.record(url, "blocked", f"HTTP {r.status_code} to the app.")
         raise FetchError(f"The site blocked automatic access (HTTP {r.status_code}). "
                          "Open the ad in your browser and paste its text instead.")
     if r.status_code in (404, 410):

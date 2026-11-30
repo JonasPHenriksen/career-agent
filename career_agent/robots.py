@@ -63,7 +63,7 @@ def rules_for(url: str) -> list[tuple[bool, str]]:
     if hit and time.monotonic() - hit[0] < CACHE_SECONDS:
         return hit[1]
     try:
-        resp = fetch.get(origin + "/robots.txt", timeout=15)
+        resp = fetch.get(origin + "/robots.txt", timeout=15, skip_closed=False)  # always asked, list or not
         text = resp.text if "html" not in resp.headers.get("content-type", "").lower() else ""
     except fetch.FetchError as e:
         if e.connection:
