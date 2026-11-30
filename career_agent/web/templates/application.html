@@ -454,7 +454,8 @@
     <li><strong>Send it</strong> <span class="text-2">(you press the final button: nothing is sent without you)</span>
       <div class="row" style="margin-top:.4rem">
         {% if a.apply_url or a.job_url %}<a class="btn primary" href="{{ a.apply_url or a.job_url }}" target="_blank" rel="noopener noreferrer">Open the application page ↗</a>{% endif %}
-        <form method="post" action="/applications/{{ a.id }}/mail" class="inline"><button class="btn" data-busy="Opening Mail…">Create email in Mail{% if a.contact_email %} to {{ a.contact_email }}{% endif %}</button></form>
+        {% if mail_app() %}<form method="post" action="/applications/{{ a.id }}/mail" class="inline"><button class="btn" data-busy="Opening Mail…">Create email in Mail{% if a.contact_email %} to {{ a.contact_email }}{% endif %}</button></form>
+        {% else %}<a class="btn" href="{{ mailto(apply_mail) }}">Open an email{% if a.contact_email %} to {{ a.contact_email }}{% endif %}</a>{% endif %}
         <button type="button" class="btn ghost" data-copy="#lettertext">Copy letter text</button>
       </div>
       <textarea id="lettertext" hidden>{{ a.letter or '' }}</textarea>
@@ -463,7 +464,7 @@
       <details class="send-mail" {{ 'open' if by_email }} style="margin-top:.8rem">
         <summary>{{ 'The email to send it with' if by_email else 'An email to send it with, if you apply by email' }}</summary>
         {{ email_block(apply_mail, 'apply') }}
-        <p class="small muted" style="margin:.4rem 0 0">Attach the letter and CV PDFs from step 2. "Create email in Mail" above makes this email with both attached.</p>
+        <p class="small muted" style="margin:.4rem 0 0">Attach the letter and CV PDFs from step 2. {% if mail_app() %}"Create email in Mail" above makes this email with both attached.{% else %}"Open an email" above starts this email in your email app; add the two PDFs yourself.{% endif %}</p>
       </details>
     </li>
     <li><strong>Mark it as sent</strong> so I can track their response and remind you to follow up.

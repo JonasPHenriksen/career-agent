@@ -32,6 +32,8 @@ templates.env.globals["still_open_email"] = emails.still_open  # the ad notices 
 templates.env.globals["ad_uncertain"] = adcheck.uncertain
 templates.env.globals["kept_app"] = tracker.kept  # a sent application: its delete and dismiss buttons are greyed out
 templates.env.globals["kept_note"] = tracker.KEPT_NOTE
+templates.env.globals["mail_app"] = lambda: mailer.available()  # drafts in Apple Mail; on a server a mailto: link
+templates.env.globals["mailto"] = mailer.mailto
 
 
 def chosen_model(f: dict) -> dict:
@@ -79,20 +81,33 @@ app.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
 # Changes whenever the CSS or JS changes, so browsers never keep an old copy after an update.
 STATIC_V = int(max((HERE / "static" / f).stat().st_mtime for f in ("app.css", "app.js")))
 
-_LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]", "testserver"}
+_LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "testserver"}
+
+
+def own_host(name: str | None) -> bool:
+    """A host name this app answers to: this computer, or a name from CAREER_AGENT_HOSTS (a proxy in front)."""
+    name = (name or "").lower()
+    return name in _LOCAL_HOSTS or name in config.EXTRA_HOSTS
+
+
+def _hostname(url: str) -> str | None:
+    try:
+        return urlparse(url).hostname
+    except ValueError:  # e.g. an unclosed IPv6 bracket: not one of ours
+        return None
 
 
 @app.middleware("http")
 async def local_guard(request: Request, call_next):
-    """Only answer requests addressed to this Mac, and refuse cross-site form posts."""
-    host = (request.headers.get("host") or "").lower()
-    host = host.rsplit(":", 1)[0] if not host.endswith("]") else host
-    if host not in _LOCAL_HOSTS:
+    """Only answer requests addressed to this computer (or the proxy names in CAREER_AGENT_HOSTS), and refuse
+    cross-site form posts."""
+    host = request.headers.get("host") or ""
+    if "@" in host or "/" in host or not own_host(_hostname("//" + host)):
         return PlainTextResponse("Forbidden host", status_code=403)
     # The Collect jobs bookmark posts from the job site's own tab; /collect/take checks the bookmark's key instead.
     if request.method not in ("GET", "HEAD", "OPTIONS") and request.url.path != "/collect/take":
         origin = request.headers.get("origin")
-        if origin and origin != "null" and (urlparse(origin).hostname or "") not in ("127.0.0.1", "localhost", "::1", "testserver"):
+        if origin and origin != "null" and not own_host(_hostname(origin)):
             return PlainTextResponse("Cross-site request blocked", status_code=403)
     return await call_next(request)
 
@@ -155,8 +170,10 @@ def go(url: str, msg: str | None = None, err: str | None = None) -> RedirectResp
 
 def back(request: Request, fallback: str = "/") -> str:
     ref = request.headers.get("referer") or ""
+    if not own_host(_hostname(ref)):
+        return fallback
     p = urlparse(ref)
-    if p.hostname in ("127.0.0.1", "localhost", "testserver") and p.path:
+    if p.path:
         return p.path + (f"?{p.query}" if p.query else "")
     return fallback
 

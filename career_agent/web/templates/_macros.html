@@ -54,7 +54,8 @@
   </div>
   <div class="row">
     <button type="button" class="btn small" data-copy="#{{ key }}-body">Copy text</button>
-    {% if mail_action %}<form method="post" action="{{ mail_action }}" class="inline"><button class="btn small ghost" data-busy="Opening Mail…">Open in Mail</button></form>{% endif %}
+    {% if mail_action %}{% if mail_app() %}<form method="post" action="{{ mail_action }}" class="inline"><button class="btn small ghost" data-busy="Opening Mail…">Open in Mail</button></form>
+    {% else %}<a class="btn small ghost" href="{{ mailto(mail) }}">Open in your email app</a>{% endif %}{% endif %}
     {{ caller() if caller }}
   </div>
 </div>

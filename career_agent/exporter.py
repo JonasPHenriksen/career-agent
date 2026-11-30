@@ -1,6 +1,7 @@
 """Render letters and CVs to PDF (fpdf2) and Word (python-docx)."""
 from __future__ import annotations
 
+import functools
 import re
 import unicodedata
 from datetime import date
@@ -9,12 +10,43 @@ from pathlib import Path
 
 from . import config, settings
 
-FONT_SETS = {
-    "sans": ["/System/Library/Fonts/Supplemental/Arial.ttf", "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-             "/System/Library/Fonts/Supplemental/Arial Italic.ttf", "/System/Library/Fonts/Supplemental/Arial Bold Italic.ttf"],
-    "serif": ["/System/Library/Fonts/Supplemental/Georgia.ttf", "/System/Library/Fonts/Supplemental/Georgia Bold.ttf",
-              "/System/Library/Fonts/Supplemental/Georgia Italic.ttf", "/System/Library/Fonts/Supplemental/Georgia Bold Italic.ttf"],
+# The letter's fonts, as file names for regular, bold, italic and bold italic. Arial and Georgia come with macOS;
+# elsewhere (a Linux server) the free fonts drawn to the same measurements stand in, so a letter keeps its line
+# breaks and its length: Liberation Sans for Arial, Gelasio for Georgia. Then whatever is there.
+FONT_FILES = {
+    "sans": [("Arial.ttf", "Arial Bold.ttf", "Arial Italic.ttf", "Arial Bold Italic.ttf"),
+             ("LiberationSans-Regular.ttf", "LiberationSans-Bold.ttf", "LiberationSans-Italic.ttf", "LiberationSans-BoldItalic.ttf"),
+             ("DejaVuSans.ttf", "DejaVuSans-Bold.ttf", "DejaVuSans-Oblique.ttf", "DejaVuSans-BoldOblique.ttf")],
+    "serif": [("Georgia.ttf", "Georgia Bold.ttf", "Georgia Italic.ttf", "Georgia Bold Italic.ttf"),
+              ("Gelasio-Regular.ttf", "Gelasio-Bold.ttf", "Gelasio-Italic.ttf", "Gelasio-BoldItalic.ttf"),
+              ("LiberationSerif-Regular.ttf", "LiberationSerif-Bold.ttf", "LiberationSerif-Italic.ttf", "LiberationSerif-BoldItalic.ttf"),
+              ("DejaVuSerif.ttf", "DejaVuSerif-Bold.ttf", "DejaVuSerif-Italic.ttf", "DejaVuSerif-BoldItalic.ttf")],
 }
+FONT_DIRS = ["/System/Library/Fonts/Supplemental", "/Library/Fonts", "~/Library/Fonts",
+             "/usr/share/fonts", "/usr/local/share/fonts", "~/.local/share/fonts", "~/.fonts"]
+
+
+@functools.cache
+def _font_index() -> dict[str, str]:
+    """Every .ttf in the usual font folders, by file name; the first folder that has a name wins."""
+    found: dict[str, str] = {}
+    for d in FONT_DIRS:
+        base = Path(d).expanduser()
+        if base.is_dir():
+            for p in sorted(base.rglob("*.ttf")):
+                found.setdefault(p.name, str(p))
+    return found
+
+
+def font_files(kind: str) -> list[str] | None:
+    """The four files of the first complete font set for `kind` ("sans" or "serif") on this computer, or None."""
+    index = _font_index()
+    for names in FONT_FILES.get(kind, FONT_FILES["sans"]):
+        if all(n in index for n in names):
+            return [index[n] for n in names]
+    return None
+
+
 DOCX_FONTS = {"sans": "Arial", "serif": "Georgia"}
 MONTHS = {
     "da": ["januar", "februar", "marts", "april", "maj", "juni", "juli", "august", "september", "oktober", "november", "december"],
@@ -188,8 +220,8 @@ class _PDF:
         self.pdf.set_auto_page_break(True, margin=17)
         self.pdf.set_title("Application")
         self.unicode = False
-        fonts = FONT_SETS.get(w.get("pdf_font") or "sans", FONT_SETS["sans"])
-        if all(Path(f).exists() for f in fonts):
+        fonts = font_files(w.get("pdf_font") or "sans")
+        if fonts:
             for style, path in zip(("", "B", "I", "BI"), fonts):
                 self.pdf.add_font("Body", style, path)
             self.family, self.unicode = "Body", True

@@ -1,9 +1,12 @@
-"""Create a ready-to-review email draft in Apple Mail, with the PDFs attached. You press Send."""
+"""Create a ready-to-review email draft in Apple Mail, with the PDFs attached. You press Send.
+
+When the app runs on a server, Mail isn't on the same computer: the pages offer a mailto: link instead (`mailto`)."""
 from __future__ import annotations
 
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import quote, urlencode
 
 SCRIPT = """
 on run argv
@@ -28,6 +31,20 @@ end run
 
 class MailError(Exception):
     pass
+
+
+def available() -> bool:
+    """Whether drafts can be opened in Apple Mail: only when the app itself runs on a Mac (not on a server)."""
+    return sys.platform == "darwin"
+
+
+def mailto(mail: dict) -> str:
+    """A mailto: link with the address, subject and text filled in. It opens a new email in the email app of the
+    device you're on, so it works when the app runs on a server. A link can't carry attachments: you add the PDFs."""
+    to = quote((mail.get("to") or "").strip(), safe="@,+")
+    query = urlencode({"subject": mail.get("subject") or "", "body": (mail.get("body") or "").replace("\r\n", "\n").replace("\n", "\r\n")},
+                      quote_via=quote)
+    return f"mailto:{to}?{query}"
 
 
 def create_draft(subject: str, body: str, to: str | None, attachments: list[Path]) -> None:

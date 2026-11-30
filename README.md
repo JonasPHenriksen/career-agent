@@ -318,12 +318,34 @@ a daily summary). `./agent stop --keep-ollama` leaves Ollama running if you use 
 If you'd rather have it start at login and stay in the background, run `scripts/install-autostart.sh` (undo with
 `scripts/uninstall-autostart.sh`). It then uses memory and battery all the time, and Ollama has to be running too.
 
+### On a server
+
+It also runs on an always-on Linux server, reached from your other devices through a reverse proxy that adds
+HTTPS and a login. The app itself still listens on `127.0.0.1` only; the proxy and its login are the server's job.
+Run it as a service with `uv run --frozen python -m career_agent --no-browser` and these environment variables:
+
+* `CAREER_AGENT_DATA`: the data folder.
+* `CAREER_AGENT_HOSTS`: the names and addresses the proxy serves it under, comma-separated (ports are ignored),
+  e.g. `server.local,192.168.0.147,server.tailnet.ts.net`. Requests and form posts addressed to anything else are
+  refused, as on the Mac. The proxy keeps the Host header and sends `X-Forwarded-Proto` (uvicorn trusts it from
+  `127.0.0.1`). Let `/collect/take` past the login: the Collect bookmark posts there from a job site's tab, and the
+  app checks the bookmark's own key.
+* `CAREER_AGENT_NOTIFY_CMD`: a command that sends a notification, since there's no Notification Center. It gets
+  the title and the message as two more arguments, e.g. `/usr/local/bin/ntfy-notify -t briefcase`.
+
+What's different there: emails open as `mailto:` links in the email app of the device you're on (attach the PDFs
+from the Send tab yourself) instead of as Apple Mail drafts with the PDFs attached; letters use Liberation Sans in
+place of Arial (Gelasio in place of Georgia) and CVs Charis in place of Charter, fonts drawn to the same
+measurements; `.doc`, `.rtf` and `.pages` files have to be saved as PDF or Word first; API keys are kept in
+`secrets.json` in the data folder (readable only by you) instead of the Keychain; and Claude Code has to be
+installed and logged in for the server's user.
+
 ## Your data
 
 Everything lives in `./data` (or `--data /some/folder`): the SQLite database, uploaded files and
 exported PDFs. Settings → Your data → *Download a backup* gives you a zip. The app only listens on
-`127.0.0.1`, refuses requests addressed to other hosts, and blocks cross-site form posts, so websites
-you visit can't talk to it.
+`127.0.0.1`, refuses requests addressed to other hosts (on a server: other than the names in
+`CAREER_AGENT_HOSTS`), and blocks cross-site form posts, so websites you visit can't talk to it.
 
 ### Automatic backup
 

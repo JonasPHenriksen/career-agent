@@ -16,7 +16,9 @@ from pathlib import Path
 from . import config, cvdata, settings
 
 TEMPLATE = Path(__file__).parent / "cv_templates" / "sidebar.typ"
-FALLBACK_FONTS = ["Charter", "Georgia", "Libertinus Serif"]
+# After the font you chose, in this order. Charter and Georgia come with macOS; on a Linux server Charis (SIL's
+# free font built on Charter; "Charis SIL" before version 6) and Gelasio (drawn to Georgia's measurements) stand in.
+FALLBACK_FONTS = ["Charter", "Charis", "Charis SIL", "Georgia", "Gelasio", "Libertinus Serif"]
 TITLES = {
     "en": {"summary": "Profile", "work": "Work Experience", "education": "Education", "projects": "Projects",
            "skills": "Skills", "languages": "Languages", "interests": "Interests", "certificates": "Certifications"},

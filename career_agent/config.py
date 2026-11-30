@@ -15,6 +15,27 @@ PACKAGE_DIR = Path(__file__).resolve().parent
 HOST = os.environ.get("CAREER_AGENT_HOST", "127.0.0.1")
 PORT = int(os.environ.get("CAREER_AGENT_PORT", "8765"))
 
+
+def _host_names(value: str) -> frozenset[str]:
+    """`a.local, 192.168.0.5:8446, [fd00::1]` -> {"a.local", "192.168.0.5", "fd00::1"}: lower case, no ports."""
+    from urllib.parse import urlsplit
+
+    names = set()
+    for part in value.split(","):
+        part = part.strip()
+        if part:
+            try:
+                names.add((urlsplit(part if "//" in part else "//" + part).hostname or "").lower())
+            except ValueError:  # a malformed entry (an unclosed IPv6 bracket) is left out
+                continue
+    return frozenset(names - {""})
+
+
+# Names the app answers to besides this computer's own (127.0.0.1, localhost): the names a reverse proxy serves it
+# under to other devices, with a login in front, e.g. CAREER_AGENT_HOSTS="server.local,192.168.0.147". It still
+# listens on 127.0.0.1 only; these just let the proxied requests (and their form posts) through the host check.
+EXTRA_HOSTS = _host_names(os.environ.get("CAREER_AGENT_HOSTS", ""))
+
 DATA_DIR: Path
 DB_PATH: Path
 FILES_DIR: Path
