@@ -165,7 +165,7 @@ _NO_OPENINGS = re.compile(r"ingen ledige stillinger|ikke (?:nogen|nogle) ledige 
 _JOB_LIST_TEXT = re.compile(r"ledige.?stillinger|se (?:alle )?(?:ledige )?(?:job|stillinger)|alle (?:job|stillinger)|"
                             r"job ?openings|open positions|vacancies|vacant positions|all jobs|see (?:all )?jobs|"
                             r"current openings|stillingsopslag|søg job|find job", re.I)
-_ATS_HOST = re.compile(r"hr-manager|emply|teamtailor|hr-on\.com|talentech|jobylon|varbi|myworkdayjobs|successfactors|"
+_ATS_HOST = re.compile(r"hr-manager|emply|teamtailor|hr-on\.com|talentech|jobylon|varbi|myworkdayjobs|successfactors|humanchart|"
                        r"recruitee|homerun|career\.|careers\.|jobs\.", re.I)
 
 
@@ -176,7 +176,11 @@ def _job_list_link(html: str, page_url: str) -> str | None:
     links = [l for l in fetch.page_links(html, page_url, limit=600) if l["url"].split("#")[0].rstrip("/") != here]
     said = [l for l in links if _JOB_LIST_TEXT.search(l["text"])]  # by what the link says, never its address alone
     ats = [l for l in said if _ATS_HOST.search(urlparse(l["url"]).hostname or "")]
-    pick = (ats or said or [None])[0]
+    # A recruitment system's list shown in a frame (Steel Products' HumanChart, 2026-11-30): its own page, where its
+    # job cards can be pressed (browser._card_links), which they can't inside the frame.
+    framed = [{"url": urljoin(page_url, src)} for src in re.findall(r'<iframe[^>]+?\bsrc="([^"]+)"', html, re.I)
+              if _ATS_HOST.search(urlparse(urljoin(page_url, src)).hostname or "")]
+    pick = (ats or framed or said or [None])[0]
     return pick["url"] if pick and robots.allowed(pick["url"]) else None
 
 

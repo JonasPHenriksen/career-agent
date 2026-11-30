@@ -227,7 +227,7 @@ _ABROAD = (
     "czech tjekkiet czechia vietnam india indien usa finland ireland irland switzerland schweiz austria østrig "
     "hungary ungarn ukraine philippines malaysia singapore china kina japan canada australia turkey tyrkiet serbia "
     "croatia slovakia luxembourg iceland greenland grønland "
-    "stockholm gothenburg göteborg malmö malmø lund karlshamn oslo bergen helsinki berlin hamburg munich münchen "
+    "stockholm danderyd solna kista sundbyberg gothenburg göteborg malmö malmø lund karlshamn oslo bergen helsinki berlin hamburg munich münchen "
     "flensburg flensborg warsaw warszawa krakow kraków gdansk gdańsk wroclaw vilnius kaunas riga tallinn london "
     "leeds manchester edinburgh brussels bruxelles amsterdam rotterdam paris madrid barcelona lisbon lissabon "
     "athens patras bucharest sofia prague prag budapest vienna wien zurich zürich dublin hanoi bangalore "

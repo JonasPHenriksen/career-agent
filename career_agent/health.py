@@ -257,8 +257,8 @@ def summary() -> list[str]:
     """One line per problem, for Today: empty when all is well."""
     lines = [f"{len(c['items'])} × {c['label'].lower()}" for c in checks() + source_checks() if c["items"]]
     last = audit_result()
-    if last and last.get("findings"):
-        lines.append(f"weekly check: {len(last['findings'])} of {last['checked']} ads read wrong")
+    if last and last.get("open"):
+        lines.append(f"weekly check: {len(last['open'])} of {last['checked']} ads read wrong")
     p = proof_result()
     if p:
         misses = sum(1 for s in p["screened"] if s["outcome"] == "miss")
@@ -300,8 +300,32 @@ def audit_due() -> bool:
     return not last or db.parse_ts(db.now()) - last > timedelta(days=AUDIT_DAYS)
 
 
+def _settled(finding: dict, at: str) -> str | None:
+    """Why a finding of the weekly check no longer needs you, or None while it still does: its job is gone or set
+    aside since, or (a fit summary) the job was scored again since. A wrong field on a job still in your list stays
+    open until the next check (2026-11-30: a week-old "16 of 20 read wrong" stayed on Today after all 16 were
+    settled: 9 scored again without place, 7 set aside)."""
+    j = db.q1("SELECT status, gone_at, duplicate_of, scored_at FROM jobs WHERE id = ?", (finding["job_id"],))
+    if not j:
+        return "the job is deleted"
+    if j["gone_at"]:
+        return "the ad is gone"
+    if j["duplicate_of"]:
+        return "set aside as a repeat"
+    if j["status"] in ("filtered", "dismissed"):
+        return "set aside since"
+    if all(i["field"] == "fit_summary" for i in finding["issues"]) and (j["scored_at"] or "") > at:
+        return "scored again since"
+    return None
+
+
 def audit_result() -> dict | None:
-    return (settings.get("state").get("audit") or None)
+    """The last weekly check, each finding marked `settled` (why it no longer needs you) and `open` the ones that do."""
+    r = settings.get("state").get("audit") or None
+    if r:
+        r = {**r, "findings": [{**f, "settled": _settled(f, r["at"])} for f in r.get("findings") or []]}
+        r["open"] = [f for f in r["findings"] if not f["settled"]]
+    return r
 
 
 def _pick(n: int) -> list[dict]:

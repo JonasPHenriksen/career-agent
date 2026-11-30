@@ -52,6 +52,18 @@ def available() -> bool:
 _SKIP_RESOURCES = ("image", "media", "font")
 
 
+def _route(route) -> None:
+    """Every request the page makes: images, fonts and video aren't loaded, and a page (the top one, a frame, one a
+    pressed card leads to) is opened only where the site's robots rules allow it (2026-11-30, "to be on the safe
+    side"). Scripts and data the page itself needs load as in any browser."""
+    req = route.request
+    if req.resource_type in _SKIP_RESOURCES:
+        return route.abort()
+    if req.is_navigation_request() and req.url.startswith("http") and not robots.allowed(req.url):
+        return route.abort()
+    return route.continue_()
+
+
 def render(url: str, ad: bool = False) -> tuple[str, str] | None:
     """(final url, html) of the page as a browser shows it once its scripts have run, or None: no browser, robots
     say no, or the page won't load. Runs in a worker thread (never inside the web server's event loop).
@@ -74,15 +86,17 @@ def render(url: str, ad: bool = False) -> tuple[str, str] | None:
                 b = p.chromium.launch(headless=True)
                 try:
                     page = b.new_page(user_agent=fetch.UA, locale="da-DK")
-                    page.route("**/*", lambda route: route.abort() if route.request.resource_type in _SKIP_RESOURCES
-                               else route.continue_())
+                    page.route("**/*", _route)
                     page.goto(url, wait_until="domcontentloaded", timeout=TIMEOUT_MS)
                     try:
                         page.wait_for_load_state("networkidle", timeout=SETTLE_MS)
                     except Exception:  # noqa: BLE001 - a page that keeps loading still shows what it has
                         pass
+                    if page.url != url and not robots.allowed(page.url):
+                        return None  # sent on to an address the site's robots rules forbid: not read
                     _show_more(page, ad)
-                    texts = _frame_texts(page) + ([] if ad else _next_pages(page))
+                    cards = [] if ad else _card_links(page)
+                    texts = _frame_texts(page) + cards + ([] if ad else _next_pages(page))
                     if texts:  # into the page itself, where its text is read from (fetch.html_to_text)
                         page.evaluate(_INJECT, texts)
                     return page.url, page.content()
@@ -109,6 +123,54 @@ _INJECT = """frames => {
 _MORE = re.compile(r"^\s*(?:vis|se|indlæs|hent|load|show|see|view)\s+(?:mere|flere|more|all|alle)(?:\s+\w+)?\s*$", re.I)
 _MORE_TEXT = re.compile(r"^\s*(?:læs|vis|se|read|show|see)\s+(?:mere|more|hele (?:annoncen|opslaget|teksten)|full (?:ad|text|description))\s*$", re.I)
 MORE_CLICKS = 6
+
+
+_CARD = re.compile(r"^\s*(?:læs mere(?: og søg)?|se (?:stillingen|jobbet|opslaget|mere)|read more|view (?:job|position|"
+                   r"details)|more info|søg (?:stillingen|jobbet))\s*$", re.I)
+CARD_CLICKS = 25
+_CARD_TITLE = """e => {
+  const own = (e.innerText || '').trim();
+  for (let n = e.parentElement; n && n !== document.body; n = n.parentElement) {
+    const lines = (n.innerText || '').split('\\n').map(s => s.trim()).filter(s => s && s !== own);
+    if (lines.length) return lines[0].slice(0, 200);
+  }
+  return own;
+}"""
+
+
+def _card_links(page) -> list[list]:
+    """A list whose job cards are buttons, not links (2026-11-30: Steel Products' HumanChart list, "Læs mere og søg"
+    on each card and no address anywhere): press each card's button, note where it leads and the card's title, and
+    come back. Only buttons that open one job, never a form's; at most CARD_CLICKS. Given like a frame's links."""
+    found, misses = [], 0
+    for n in range(CARD_CLICKS):
+        try:
+            for _ in range(6 if n else 1):  # coming back, a list built in the browser takes a moment to return
+                cards = [b for b in _buttons(page, _CARD) if not b.evaluate("e => !!e.closest('a[href]')")]
+                if n < len(cards):
+                    break
+                page.wait_for_timeout(1000)
+            if n >= len(cards):
+                break
+            title = cards[n].evaluate(_CARD_TITLE)
+            before = page.url
+            cards[n].click(timeout=3000)
+            page.wait_for_timeout(1500)
+            if page.url == before:
+                misses += 1  # it unfolded something on the page, not a job page of its own
+                if misses >= 3:
+                    break  # "Read more" buttons that only unfold text: not a list of job cards
+                continue
+            misses = 0
+            found.append([page.url, title])
+            page.go_back(wait_until="domcontentloaded", timeout=TIMEOUT_MS)
+            try:
+                page.wait_for_load_state("networkidle", timeout=SETTLE_MS)
+            except Exception:  # noqa: BLE001
+                pass
+        except Exception:  # noqa: BLE001 - a card that went away, or a page that won't come back
+            break
+    return [["", found]] if found else []
 
 
 _IN_COOKIE_BANNER = "e => !!e.closest('[id*=cookie i],[class*=cookie i],[id*=Cybot],[id*=consent i],[class*=consent i]')"

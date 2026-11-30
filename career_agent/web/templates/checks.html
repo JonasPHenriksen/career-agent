@@ -90,12 +90,13 @@
   {% if audit_busy %}<p><span class="pill accent">checking…</span></p>
   {% else %}<form method="post" action="/checks/audit" class="inline"><button class="btn small" data-busy="Starting…">Check {{ audit_jobs }} ads now</button></form>{% endif %}
   {% if audit %}
-  <p class="small" style="margin-top:.8rem">Last check {{ audit.at|ago }}: {{ audit.checked }} ads, {% if audit.findings %}{{ audit.findings|length }} with mistakes.{% else %}all read right.{% endif %}</p>
+  <p class="small" style="margin-top:.8rem">Last check {{ audit.at|ago }}: {{ audit.checked }} ads, {% if audit.findings %}{{ audit.findings|length }} with mistakes{% if audit.open|length < audit.findings|length %}, {{ audit.findings|length - audit.open|length }} of them settled since{% endif %}.{% else %}all read right.{% endif %}</p>
   {% if audit.findings %}
   <ul class="list">
     {% for f in audit.findings %}
-    <li style="display:block">
+    <li style="display:block{{ ';opacity:.6' if f.settled }}">
       <a class="title" href="/jobs/{{ f.job_id }}">{{ f.title }}</a>
+      {% if f.settled %}<span class="pill">settled: {{ f.settled }}</span>{% endif %}
       {% if not f.full_ad %}<span class="pill bad">not a whole ad</span>{% endif %}
       <ul class="small" style="margin:.2rem 0 0;padding-left:1.1rem">
         {% for i in f.issues %}<li><span class="pill {{ 'bad' if i.severity == 'major' else '' }}">{{ i.field }}</span> stored “{{ i.stored or '(empty)' }}”, the ad says “{{ i.ad_says }}”</li>{% endfor %}

@@ -156,3 +156,24 @@ def test_a_whole_region_is_vague_not_a_town_missing_from_the_list(fake):
     assert places.only_wide("Midtjylland") and places.only_wide("Fyn, Sydjylland") and not places.only_wide("Vojens")
     assert _found("unmeasured") == [town], "a whole region is the ad being vague; a town is the list missing it"
     assert region
+
+
+def test_a_weekly_finding_settled_since_no_longer_counts_as_a_hole(fake):
+    settings.update("profile", {"city": "Horsens", "max_km": "50"})
+    rescored, set_aside, still = _job("Rescored", "Horsens", 60), _job("Set aside", "Kalundborg", 60), _job("Still", "Horsens", 60)
+    at = db.days_ago(2)
+    issue = lambda field: [{"field": field, "stored": "x", "ad_says": "y", "severity": "major"}]
+    settings.update("state", {"audit": {"at": at, "checked": 20, "findings": [
+        {"job_id": rescored, "title": "Rescored", "full_ad": True, "issues": issue("fit_summary")},
+        {"job_id": set_aside, "title": "Set aside", "full_ad": True, "issues": issue("work_mode")},
+        {"job_id": still, "title": "Still", "full_ad": True, "issues": issue("work_mode")}]}})
+    db.update("jobs", rescored, {"scored_at": db.now()})
+    db.update("jobs", set_aside, {"status": "filtered"})
+    db.update("jobs", still, {"scored_at": db.now()})  # scored again, but its wrong field isn't the fit summary
+    last = health.audit_result()
+    assert [f["settled"] for f in last["findings"]] == ["scored again since", "set aside since", None]
+    assert "weekly check: 1 of 20 ads read wrong" in health.summary()
+    page = TestClient(app).get("/checks").text
+    assert "3 with mistakes, 2 of them settled since" in page and "settled: set aside since" in page
+    db.update("jobs", still, {"status": "dismissed"})
+    assert not any(l.startswith("weekly check") for l in health.summary()), "all settled: no hole on Today"

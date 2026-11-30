@@ -196,3 +196,10 @@ def test_an_ad_the_robots_rules_forbid_is_never_read_and_says_why(fake, monkeypa
     err = jobs.get(jid)["parse_error"]
     assert "closed.example doesn't let robots read this page" in err and "paste the full ad text" in err
     assert not any(c[2] is jobs.PARSE_SCHEMA for c in fake.calls), "nothing to read: no model"
+
+
+def test_a_career_page_showing_a_recruitment_systems_list_in_a_frame_is_followed_to_it():
+    html = ('<p>Ledige stillinger</p><iframe src="https://www.googletagmanager.com/ns.html?id=1"></iframe>'
+            '<iframe id="jobs" src="https://www.humanchart.dk/careers/abc"></iframe><a href="/kontakt">Kontakt</a>')
+    assert sources._job_list_link(html, "https://steel.example/ledige-stillinger/") == "https://www.humanchart.dk/careers/abc"
+    assert sources._job_list_link('<iframe src="https://maps.example/embed"></iframe>', "https://x.example/job") is None
