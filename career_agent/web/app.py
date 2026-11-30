@@ -235,8 +235,8 @@ def today(request: Request):
         j["urgency"] = rank.urgency(j)
     interviews = db.q("SELECT a.*, j.title AS job_title, j.company_name FROM applications a JOIN jobs j ON j.id = a.job_id "
                       "WHERE a.status IN ('interview', 'offer') ORDER BY a.last_event_at DESC")
-    errors = db.q("SELECT * FROM tasks WHERE status = 'error' AND finished_at >= ? ORDER BY id DESC LIMIT 5",
-                  (db.days_ago(2),))
+    errors = [t for t in db.q("SELECT * FROM tasks WHERE status = 'error' AND finished_at >= ? ORDER BY id DESC LIMIT 50",
+                              (db.days_ago(2),)) if not _settled_failure(t)][:5]
     counts = {label: db.scalar(f"SELECT COUNT(*) FROM applications WHERE status IN ({','.join('?' * len(sts))})", sts) or 0
               for label, sts in tracker.BOARD}
     return render(request, "today.html", steps=steps, show_steps=not all(s["done"] for s in steps),
@@ -246,6 +246,16 @@ def today(request: Request):
                   name=p.get("name"), task_labels=tasks.TASK_LABELS,
                   followup_days=settings.get("automation").get("followup_days"), todo=todos.lists(),
                   needs_text=len(jobs.needing_text()))
+
+
+def _settled_failure(task: dict) -> bool:
+    """A failed reading of an ad that isn't an error of the app's: the job waits for you to paste its ad (it's in
+    the list of jobs the app couldn't read), its ad is gone, or it was set aside or deleted since."""
+    if task["kind"] != "parse_job":
+        return False
+    job = jobs.get(json.loads(task["payload"] or "{}").get("job_id") or 0)
+    return (not job or bool(job["gone_at"]) or job["status"] in ("filtered", "dismissed") or bool(job["duplicate_of"])
+            or jobs.needs_text(job) is not None)
 
 
 # ---------------------------------------------------------------------------------------

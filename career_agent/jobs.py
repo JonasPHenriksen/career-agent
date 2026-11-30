@@ -284,7 +284,7 @@ def parse(job_id: int, use_text: bool = False) -> dict:
             return {"title": job["title"], "skipped": skip[1]}
     db.update("jobs", job_id, {"parse_status": "parsing", "parse_error": None})
     page_title, text, jsonld, board = "", job.get("description") or "", None, ""
-    final_url, refused = job["url"], ""
+    final_url, refused, seen = job["url"], "", None
     if job["url"] and not use_text:
         try:  # the plain page, then the page as a browser shows it (fetch.read_ad; browser-first since 2026-11-30)
             seen = fetch.read_ad(job["url"])
@@ -301,6 +301,18 @@ def parse(job_id: int, use_text: bool = False) -> dict:
             if not text:
                 db.update("jobs", job_id, {"parse_status": "error", "parse_error": str(e)})
                 raise
+    if seen is not None and max(len(text), len((jsonld or {}).get("description") or "")) < MIN_AD_CHARS:
+        # Too little to read: before asking you to paste the ad, see whether the page says it's gone (the ad check's
+        # rules, on the page just read). 2026-11-30: 12 dead ads (Jobbank, LEGO's Workday, HR-Manager) waited for a
+        # paste as "only a teaser" or "no text found".
+        from . import adcheck
+
+        state, note = adcheck._judge(job["url"], seen.url, seen.html, job["title"])
+        if state == "gone":
+            db.update("jobs", job_id, {"parse_status": "error", "parse_error": f"The ad is gone: {note}.",
+                                       "gone_at": job["gone_at"] or db.now(), "checked_at": db.now(),
+                                       "check_note": note[:300]})
+            return {"title": job["title"], "skipped": "ad gone"}
     if not text and not jsonld:
         msg = "No text found on the page (it may need JavaScript). Paste the ad text instead."
         db.update("jobs", job_id, {"parse_status": "error", "parse_error": msg})

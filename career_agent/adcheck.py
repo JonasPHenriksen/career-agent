@@ -288,6 +288,9 @@ def to_check() -> list[int]:
     for r in rank.best_first(inbox)[:TOP_INBOX]:
         if (r["rank"]["score"] or 0) >= rank.POOR_BELOW and not seen_recently(r, CHECK_HOURS):
             ids.append(r["id"])
+    # Jobs waiting for you to paste their ad: one whose ad is gone has nothing to paste and leaves that list
+    # (2026-11-30: 12 of them were dead ads; unread, they have no score and never reached the top of the inbox).
+    ids += [r["id"] for r in jobs.needing_text() if r.get("url") and not seen_recently(r, CHECK_HOURS)]
     return list(dict.fromkeys(ids))
 
 

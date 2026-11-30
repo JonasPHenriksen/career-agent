@@ -173,3 +173,41 @@ def test_a_site_that_refused_the_app_isnt_opened_in_the_browser_to_get_around_it
     with pytest.raises(fetch.FetchError):
         fetch.read_ad("https://walled.example/job/1")
     assert opened == []
+
+
+def test_a_teaser_whose_page_says_the_ad_is_gone_is_marked_gone_not_waiting_for_a_paste(fake, monkeypatch):
+    class Page:
+        text = "<p>Din browser er forældet.</p><p>Stillingen er ikke online.</p>"
+        url, headers = "https://candidate.hr-manager.example/ApplicationInit.aspx?ProjectId=1", {"content-type": "text/html"}
+
+    monkeypatch.setattr(fetch, "ad_page", lambda url: Page())
+    job_id = db.insert("jobs", {"url": "https://techjob.example/job/1", "title": "Erfaren softwareudvikler",
+                                "company_name": "Havbro", "description": "Kort teaser fra feedet.", "status": "new",
+                                "parse_status": "pending", "source_id": None, "created_at": db.now(), "updated_at": db.now()})
+    assert jobs.parse(job_id) == {"title": "Erfaren softwareudvikler", "skipped": "ad gone"}
+    job = jobs.get(job_id)
+    assert job["gone_at"] and "Stillingen er ikke online" in job["check_note"] and jobs.needs_text(job) is None
+    assert not any(c[2] is jobs.PARSE_SCHEMA for c in fake.calls), "nothing to read: no model"
+
+
+def test_failed_reads_that_wait_for_a_paste_or_are_gone_stay_off_the_failed_work_box(fake):
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from career_agent.web.app import app
+
+    teaser = db.insert("jobs", {"url": "https://e.example/t", "title": "Teaser job", "company_name": "Havbro", "status": "new",
+                                "parse_status": "error", "parse_error": "Only a teaser of the ad could be read (72 characters): "
+                                "too little to judge the job. Paste the full ad text.", "created_at": db.now()})
+    gone = db.insert("jobs", {"url": "https://e.example/g", "title": "Gone job", "company_name": "Havbro", "status": "new",
+                              "parse_status": "error", "parse_error": "x", "gone_at": db.now(), "created_at": db.now()})
+    for jid, err in ((teaser, "Only a teaser of the ad could be read (72 characters)"), (gone, "Page not found"),
+                     (None, "Writing the letter failed: the model stopped")):
+        db.insert("tasks", {"kind": "parse_job" if jid else "draft_application", "payload": json.dumps({"job_id": jid}),
+                            "status": "error", "error": err, "created_at": db.now(), "finished_at": db.now()})
+    page = TestClient(app).get("/").text
+    assert "Writing the letter failed" in page, "a real error still shows"
+    assert "Only a teaser of the ad could be read (72" not in page and "Page not found" not in page
+    assert teaser in [r["id"] for r in jobs.needing_text()], "it's in the list of jobs the app couldn't read instead"
+    assert teaser in adcheck.to_check(), "and the ad check looks whether its ad is still there"
