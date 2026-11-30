@@ -1,8 +1,8 @@
 """Open applications: employers near home worth writing to without an ad.
 
 Local jobs are often never advertised, least of all IT inside manufacturers, so an open application (uopfordret
-ansøgning) is the way in. This lists the employers near home the app knows of, closest first (Horsens itself before
-the rest), each with why it's recommended, from what the app already has and without the model:
+ansøgning) is the way in. This lists every employer near home the app knows of (from any ad it ever found, or added
+by you), strongest signs first, each with why it's recommended, from what the app already has and without the model:
 - the jobs it advertised that fitted you (their fit scores) and how many were tech roles,
 - whether its ads mention the ERP you work with (Dynamics 365, Business Central, Navision, X++),
 - whether it has a page for open applications,
@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 from datetime import date
 
-from . import db, jobs, places, profile, settings, tasks
+from . import companies, db, jobs, places, profile, settings, tasks
 from .llm import jsonutil as J
 
 KM_NEAR = 10  # Horsens itself
@@ -36,53 +36,102 @@ def _target(company_id: int) -> dict:
 
 
 def employers(max_km: float = KM_NEAR, hidden: bool = False) -> list[dict]:
-    """The employers within max_km of home, best first, each with its reasons. Agencies and the employers you hid
-    are left out (with hidden=True, only those you hid)."""
+    """Every employer within max_km of home the app knows of (from any ad it ever found, or added by you), best
+    first, each with its reasons. Ads from the last DAYS count as signs; older ones are mentioned. Agencies,
+    employers you blocked and the ones you hid are left out (with hidden=True, only those you hid)."""
     home = settings.get("profile").get("city")
-    rows = db.q("SELECT j.id, j.title, j.location, j.fit_score, j.description, j.contact_name, j.contact_email, "
-                "j.created_at, j.company_id, c.name, c.website FROM jobs j JOIN companies c ON c.id = j.company_id "
-                "WHERE j.created_at >= ? AND j.title NOT LIKE 'Uopfordret ansøgning – %'", (db.days_ago(DAYS),))
-    by: dict[int, dict] = {}
-    for r in rows:
-        e = by.setdefault(r["company_id"], {"id": r["company_id"], "name": r["name"], "website": r["website"],
-                                            "km": None, "ads": [], "contact": None})
-        reach = places.reach(r["location"], home, None) if home and r["location"] else None
-        if reach and reach["km"] is not None and (e["km"] is None or reach["km"] < e["km"]):
-            e["km"], e["town"] = reach["km"], reach["town"]
-        e["ads"].append(r)
-        if r["contact_name"] or r["contact_email"]:
-            e["contact"] = ", ".join(x for x in (r["contact_name"], r["contact_email"]) if x)
+    if not home:
+        return []
+    comps = {c["id"]: c for c in db.q("SELECT * FROM companies WHERE blocked = 0")}
+    ads_by: dict[int, list] = {}
+    for r in db.q("SELECT id, title, location, fit_score, description, contact_name, contact_email, created_at, company_id "
+                  "FROM jobs WHERE company_id IS NOT NULL AND title NOT LIKE 'Uopfordret ansøgning – %' ORDER BY id"):
+        ads_by.setdefault(r["company_id"], []).append(r)
     applied = {r["company_id"]: r for r in db.q(
         "SELECT j.company_id, a.status, a.applied_at FROM applications a JOIN jobs j ON j.id = a.job_id "
         "WHERE a.applied_at IS NOT NULL ORDER BY a.applied_at")}
+    recent_since = db.days_ago(DAYS)
     out = []
-    for e in by.values():
-        t = _target(e["id"])
-        if e["km"] is None or e["km"] > max_km or _AGENCY.search(e["name"] or "") or (t.get("status") == "hidden") != hidden:
+    for cid, c in comps.items():
+        t = _target(cid)
+        if (t.get("status") == "hidden") != hidden or _AGENCY.search(c["name"] or ""):
             continue
-        ads = e["ads"]
+        ads = ads_by.get(cid, [])
+        km, town = None, None
+        for loc in [c["location"]] + [a["location"] for a in ads]:
+            reach = places.reach(loc, home, None) if loc else None
+            if reach and reach["km"] is not None and (km is None or reach["km"] < km):
+                km, town = reach["km"], reach["town"]
+        if km is None or (km > max_km and not (t.get("added") and max_km >= KM_WIDE)):
+            continue  # one you added yourself shows in the wide view however far it is
+        recent = [a for a in ads if (a["created_at"] or "") >= recent_since]
         fits = [a for a in ads if a["fit_score"] is not None]
         best = max(fits, key=lambda a: a["fit_score"]) if fits else None
         like = [a for a in fits if a["fit_score"] >= LIKE_YOU]
         tech = [a for a in ads if _TECH.search(a["title"] or "")]
         erp = any(_ERP.search(a["description"] or "") for a in ads)
         open_page = any(jobs._OPEN_APPLICATION.search(a["title"] or "") for a in ads)
+        contact = next((", ".join(x for x in (a["contact_name"], a["contact_email"]) if x) for a in reversed(ads)
+                        if a["contact_name"] or a["contact_email"]), None)
         reasons = []
+        if t.get("added"):
+            reasons.append("added by you" + (f": {t['added']}" if t["added"] not in ("1", "yes") else ""))
         if like:
             reasons.append(f"{len(like)} of its ads fitted you at {LIKE_YOU}+ (best {best['fit_score']}: {best['title'][:60]})")
         elif best:
             reasons.append(f"its best ad fitted you at {best['fit_score']} ({best['title'][:60]})")
         if tech:
-            reasons.append(f"{len(tech)} tech or IT role{'s' if len(tech) != 1 else ''} advertised in the last half year")
+            reasons.append(f"{len(tech)} tech or IT role{'s' if len(tech) != 1 else ''} advertised")
         if erp:
             reasons.append("its ads mention Dynamics 365 / Business Central / Navision")
         if open_page:
             reasons.append("it has a page for open applications")
-        e.update(best=best, like=len(like), tech=len(tech), erp=erp, open_page=open_page, reasons=reasons,
-                 applied=applied.get(e["id"]), target=t, fit=db.jload(t.get("fit"), {}) or None,
-                 n_ads=len(ads), signal=3 * len(like) + len(tech) + 2 * erp + 2 * open_page + (best["fit_score"] / 25 if best else 0))
-        out.append(e)
-    return sorted(out, key=lambda e: (-e["signal"], e["km"]))
+        last = max((a["created_at"] or "" for a in ads), default="")
+        signal = (3 * len(like) + len(tech) + 2 * erp + 2 * open_page + (best["fit_score"] / 25 if best else 0)
+                  + 2 * len([a for a in recent if a in like or a in tech]) + (3 if t.get("added") else 0))
+        out.append({"id": cid, "name": c["name"], "website": c["website"], "km": km, "town": town, "ads": ads,
+                    "n_ads": len(ads), "n_recent": len(recent), "last_ad": last[:10], "contact": contact, "best": best,
+                    "like": len(like), "tech": len(tech), "erp": erp, "open_page": open_page, "reasons": reasons,
+                    "applied": applied.get(cid), "target": t, "fit": db.jload(t.get("fit"), {}) or None, "signal": signal})
+    return sorted(out, key=lambda e: (-e["signal"], e["km"], e["name"]))
+
+
+def add(name: str, town: str, url: str = "", daily: bool = False, note: str = "") -> dict:
+    """An employer you know of, for open applications: on the list with "added by you", whatever its distance in
+    the wide view. note = what it does or why you added it (kept as its description when it has none, so "How well
+    could I fit?" has something to go on). With a career page and daily=True, that page is checked every day like
+    the other local career pages (a source of kind "career"), if its robots rules allow it.
+    Returns {"id", "km", "town", "source": the source's id or None, "why_not": why no daily check, or ""}."""
+    from . import robots
+
+    name, town, note = " ".join((name or "").split()), (town or "").strip(), (note or "").strip()
+    if not name:
+        raise ValueError("Give the employer's name.")
+    home = settings.get("profile").get("city")
+    reach = places.reach(town, home, None) if town else None
+    if not reach or reach["km"] is None:
+        raise ValueError(f"I don't know where \"{town}\" is. Give a Danish town or postcode, e.g. \"8700 Horsens\".")
+    url = (url or "").strip()
+    if url and not url.startswith("http"):
+        url = "https://" + url
+    cid = companies.upsert(name, website=url or None, description=note or None, location=town)
+    if not cid:
+        raise ValueError(f"\"{name}\" can't be used as an employer's name.")
+    c = db.q1("SELECT * FROM companies WHERE id = ?", (cid,))
+    if c["blocked"]:
+        raise ValueError(f"You blocked {c['name']}. Unblock it on its page first.")
+    db.update("companies", cid, {"location": town[:200]})  # what you say beats what an ad said
+    _upsert(cid, {"added": (note or "yes")[:200], "status": None})
+    out = {"id": cid, "km": reach["km"], "town": reach["town"], "source": None, "why_not": ""}
+    if daily and url:
+        if not robots.allowed(url):
+            out["why_not"] = "its robots rules don't allow the app to read that page"
+        elif (row := db.q1("SELECT id FROM sources WHERE url = ?", (url,))):
+            out["source"] = row["id"]
+        else:
+            out["source"] = db.insert("sources", {"name": f"{c['name']} – karriere", "kind": "career", "url": url,
+                                                  "enabled": 1, "interval_minutes": 1440, "created_at": db.now()})
+    return out
 
 
 def hide(company_id: int, on: bool = True) -> None:
@@ -115,12 +164,18 @@ FIT_SYSTEM = """You judge how well one candidate could fit one employer, for an 
 
 def employer_block(company_id: int, max_ads: int = 12) -> str:
     c = db.q1("SELECT * FROM companies WHERE id = ?", (company_id,)) or {}
-    ads = db.q("SELECT title, location, details, created_at FROM jobs WHERE company_id = ? AND created_at >= ? "
-               "AND title NOT LIKE 'Uopfordret ansøgning – %' ORDER BY id DESC", (company_id, db.days_ago(DAYS)))
+    ads = db.q("SELECT title, location, details, created_at FROM jobs WHERE company_id = ? "
+               "AND title NOT LIKE 'Uopfordret ansøgning – %' ORDER BY id DESC", (company_id,))
+    recent = [a for a in ads if (a["created_at"] or "") >= db.days_ago(DAYS)]
     blurb = next(((db.jload(a["details"], {}) or {}).get("company_blurb") for a in ads
                   if (db.jload(a["details"], {}) or {}).get("company_blurb")), "") or (c.get("description") or "")
-    lines = [f"Employer: {c.get('name')}", f"Website: {c.get('website') or '?'}", f"What it does: {blurb or '?'}",
-             "", "Jobs it advertised in the last half year:"]
+    note = (_target(company_id).get("added") or "")
+    lines = [f"Employer: {c.get('name')}", f"Website: {c.get('website') or '?'}", f"What it does: {blurb or '?'}"]
+    if note and note not in ("1", "yes") and note != blurb:
+        lines.append(f"The candidate's note on it: {note}")
+    lines += ["", ("Jobs it advertised in the last half year:" if recent else
+                   "Jobs it advertised earlier:" if ads else "The app has seen no ads from it.")]
+    ads = recent or ads
     for a in ads[:max_ads]:
         d = db.jload(a["details"], {}) or {}
         req = "; ".join((d.get("requirements") or [])[:4])

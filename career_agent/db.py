@@ -428,6 +428,10 @@ MIGRATIONS: list[str] = [
       job_id      INTEGER REFERENCES jobs(id) ON DELETE SET NULL
     );
     """,
+    # 20: an employer you added yourself to open applications (openapps.add)
+    """
+    ALTER TABLE open_targets ADD COLUMN added TEXT;
+    """,
 ]
 
 

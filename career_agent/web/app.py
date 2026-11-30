@@ -273,6 +273,24 @@ def open_applications(request: Request, km: int = 10, hidden: int = 0):
                   n_hidden=len(openapps.employers(openapps.KM_WIDE, hidden=True)))
 
 
+@app.post("/open/add")
+async def open_add(request: Request):
+    from .. import openapps
+
+    f = await form(request)
+    try:
+        out = openapps.add(f.get("name", ""), f.get("town", ""), url=f.get("url", ""), daily=f.get("daily") == "1",
+                           note=f.get("note", ""))
+    except ValueError as e:
+        return go("/open?km=25#add", err=str(e))
+    msg = f"Added, {out['town']} · {out['km']} km."
+    if out["source"]:
+        msg += " Its career page is checked every day from now on (Sources)."
+    elif out["why_not"]:
+        msg += f" Not checked daily: {out['why_not']}."
+    return go(f"/open?km={openapps.KM_NEAR if out['km'] <= openapps.KM_NEAR else openapps.KM_WIDE}#c{out['id']}", msg=msg)
+
+
 @app.post("/open/{company_id}/fit")
 def open_fit(request: Request, company_id: int, km: int = 10):
     tasks.enqueue("employer_fit", {"company_id": company_id}, ref=f"company:{company_id}")

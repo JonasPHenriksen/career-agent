@@ -63,3 +63,48 @@ def test_drafting_an_open_application_happens_only_on_a_click_and_once(fake):
     assert db.q1("SELECT 1 FROM tasks WHERE kind = 'draft_application'") and len(fake.calls) == calls, "queued, not run here"
     assert openapps.draft(cid) == app_id, "one open application per employer"
     assert "ERP-udvikler" not in [e["name"] for e in openapps.employers()] and jobs.get(job["id"])
+
+
+def test_every_employer_ever_seen_near_home_is_listed_not_just_this_half_year(fake):
+    settings.update("profile", {"city": "Horsens"})
+    old = _ad("Havbro", "Udvikler", "Horsens", 70)
+    db.ex("UPDATE jobs SET created_at = ? WHERE company_id = ?", (db.days_ago(400), old))
+    known = companies.upsert("Nordvik", location="Hedensted")  # met once, its ad since gone from the database
+    found = {e["id"]: e for e in openapps.employers(openapps.KM_WIDE)}
+    assert old in found and found[old]["last_ad"] == db.days_ago(400)[:10] and found[old]["n_recent"] == 0
+    assert known in found and found[known]["n_ads"] == 0
+    assert "Jobs it advertised earlier:" in openapps.employer_block(old), "older ads still tell the model what it hires for"
+    page = TestClient(app).get("/open?km=25").text
+    assert "no ads seen" in page and f"the last {db.days_ago(400)[:10]}" in page
+
+
+def test_an_employer_you_add_by_hand_is_listed_and_its_career_page_checked_daily_if_allowed(fake, monkeypatch):
+    from career_agent import robots
+
+    settings.update("profile", {"city": "Horsens"})
+    monkeypatch.setattr(robots, "allowed", lambda url: "closed" not in url)
+    c = TestClient(app)
+    r = c.post("/open/add", data={"name": "Havbro", "town": "8700 Horsens", "url": "havbro.example/job",
+                                  "note": "Laver styringer til vindmøller", "daily": "1"}, follow_redirects=False)
+    assert "km=10" in r.headers["location"]
+    e = openapps.employers()[0]
+    assert e["name"] == "Havbro" and e["reasons"][0] == "added by you: Laver styringer til vindmøller"
+    src = db.q1("SELECT * FROM sources WHERE kind = 'career'")
+    assert src["url"] == "https://havbro.example/job" and src["interval_minutes"] == 1440 and src["enabled"]
+    assert "Laver styringer til vindmøller" in openapps.employer_block(e["id"]), "the note helps the fit check"
+
+    out = openapps.add("Brinkholm", "Aarhus", url="https://closed.example/jobs", daily=True)
+    assert out["source"] is None and "robots" in out["why_not"]
+    assert out["id"] in [x["id"] for x in openapps.employers(openapps.KM_WIDE)], "added yourself: shown however far"
+    assert out["id"] not in [x["id"] for x in openapps.employers(openapps.KM_NEAR)]
+
+    for bad in ({"name": "Nordvik", "town": "Atlantis"}, {"name": "", "town": "Horsens"}):
+        try:
+            openapps.add(**bad)
+            raise AssertionError(f"{bad} must be refused")
+        except ValueError:
+            pass
+    blocked = companies.upsert("Kragelund")
+    db.update("companies", blocked, {"blocked": 1})
+    r = c.post("/open/add", data={"name": "Kragelund", "town": "Horsens"}, follow_redirects=False)
+    assert "err=" in r.headers["location"] and not db.q1("SELECT 1 FROM open_targets WHERE company_id = ?", (blocked,))
