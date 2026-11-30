@@ -158,7 +158,8 @@ def _page_read_allowed() -> bool:
 
 
 _NO_OPENINGS = re.compile(r"ingen ledige stillinger|ikke (?:nogen|nogle) ledige stillinger|no (?:current )?(?:vacancies|"
-                          r"open positions|openings)|there are no (?:open|available) (?:positions|jobs)", re.I)
+                          r"open positions|openings)|there are no (?:open|available) (?:positions|jobs)|"
+                          r"(?:we )?currently have no (?:positions|vacancies|openings)|har ingen ledige", re.I)
 _JOB_LIST_TEXT = re.compile(r"ledige.?stillinger|se (?:alle )?(?:ledige )?(?:job|stillinger)|alle (?:job|stillinger)|"
                             r"job ?openings|open positions|vacancies|vacant positions|all jobs|see (?:all )?jobs|"
                             r"current openings|stillingsopslag|søg job|find job", re.I)
@@ -178,6 +179,22 @@ def _job_list_link(html: str, page_url: str) -> str | None:
 
 
 _HR_ON_JOB = re.compile(r"hr-on\.com/(?:frame-api/pages/)?show-job/(\d+)")
+
+
+def _places_from_cards(items: list[dict], html: str) -> None:
+    """A job list often names each job's place on its card and nowhere in the ad (2026-11-30: CREADIS's
+    "Senior MuleSoft Integration Developer … Kolding"): a line of place names after the title, before the next."""
+    lines = [x.strip() for x in fetch.html_to_text(html)[1].split("\n") if x.strip()]
+    titles = {it["title"] for it in items}
+    for it in items:
+        if it.get("location") or it["title"] not in lines:
+            continue
+        for line in lines[lines.index(it["title"]) + 1:lines.index(it["title"]) + 6]:
+            if line in titles:
+                break
+            if places.only_places(line):
+                it["location"] = line
+                break
 
 
 def _employer_links(items: list[dict], page_url: str) -> None:
@@ -542,6 +559,7 @@ def poll(source_id: int) -> dict:
                             src = {**src, "url": onward}
                 if src["kind"] == "career":
                     _employer_links(items, src["url"])
+                    _places_from_cards(items, html)
         seen: set[str] = set()
         fresh = _unseen(items, seen)
         listings = len(items)
@@ -587,6 +605,8 @@ def poll(source_id: int) -> dict:
         status = f"{listings} listings, {len(fresh)} new, {kept} kept for review"
         if not listings and html and _NO_OPENINGS.search(fetch.html_to_text(html)[1]):
             status = "no openings right now (the page says so)"  # not a broken source (health.source_checks)
+        elif not listings:
+            sig = None  # found nothing: look again next time instead of remembering it (2026-11-30: stuck pages)
         db.update("sources", source_id, {"last_status": status, "last_error": None, "page_hash": sig,
                                          "jobs_found": (src["jobs_found"] or 0) + kept})
         return {"listings": listings, "new": len(fresh), "kept": kept}

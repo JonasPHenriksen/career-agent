@@ -13,6 +13,7 @@ pattern can become a free rule at the next source review."""
 from __future__ import annotations
 
 import logging
+import re
 import threading
 from datetime import date
 
@@ -68,7 +69,8 @@ def render(url: str) -> tuple[str, str] | None:
                         page.wait_for_load_state("networkidle", timeout=SETTLE_MS)
                     except Exception:  # noqa: BLE001 - a page that keeps loading still shows what it has
                         pass
-                    texts = _frame_texts(page)
+                    _show_more(page)
+                    texts = _frame_texts(page) + _next_pages(page)
                     if texts:  # into the page itself, where its text is read from (fetch.html_to_text)
                         page.evaluate(_INJECT, texts)
                     return page.url, page.content()
@@ -79,7 +81,8 @@ def render(url: str) -> tuple[str, str] | None:
             return None
 
 
-_NOT_CONTENT = ("recaptcha", "cookiebot", "consent", "googletagmanager", "doubleclick", "about:blank")
+_NOT_CONTENT = ("recaptcha", "cookiebot", "consent", "googletagmanager", "doubleclick", "about:blank", "cookieinformation",
+                "cookie-script", "cookiefirst", "onetrust", "cookielaw", "cookie")
 
 
 _INJECT = """frames => {
@@ -89,6 +92,73 @@ _INJECT = """frames => {
     for (const [href, label] of links) { const a = document.createElement('a'); a.href = href; a.innerText = label; d.appendChild(a); }
   }
 }"""
+
+
+_MORE = re.compile(r"^\s*(?:vis|se|indlæs|hent|load|show|see|view)\s+(?:mere|flere|more|all|alle)(?:\s+\w+)?\s*$", re.I)
+MORE_CLICKS = 6
+
+
+_IN_COOKIE_BANNER = "e => !!e.closest('[id*=cookie i],[class*=cookie i],[id*=Cybot],[id*=consent i],[class*=consent i]')"
+_NEXT = re.compile(r"^\s*(?:»|›|>|næste|next)\s*$", re.I)
+NEXT_PAGES = 4
+
+
+def _buttons(page, pattern, label: str = "") -> list:
+    """Visible buttons whose text matches, or whose aria-label says `label`; never a cookie banner's."""
+    out = []
+    for b in page.query_selector_all("button, a[role=button], [role=button], a[aria-label]"):
+        try:
+            if not b.is_visible() or b.evaluate(_IN_COOKIE_BANNER) or b.is_disabled():
+                continue
+            aria = (b.get_attribute("aria-label") or "").lower()
+            if pattern.match(b.inner_text() or "") or (label and label in aria):
+                out.append(b)
+        except Exception:  # noqa: BLE001 - a button that went away
+            continue
+    return out
+
+
+def _next_pages(page) -> list[list]:
+    """A list split over pages ("Showing 1–9 of 21", buttons 1 2 3 »): press Next page a few times and keep each
+    page's text and links, as for frames (2026-11-30: CREADIS showed 9 of its 21 jobs)."""
+    from . import fetch
+
+    def snapshot(html: str) -> list:
+        return [fetch.html_to_text(html)[1][:20000],
+                [[l["url"], l["text"][:200]] for l in fetch.page_links(html, page.url, limit=300)]]
+
+    out = []
+    for n in range(NEXT_PAGES):
+        nxt = _buttons(page, _NEXT, "next page") or _buttons(page, _NEXT, "næste side")
+        if not nxt:
+            break
+        before = page.content()
+        if n == 0:
+            out.append(snapshot(before))  # the first page, before it's paged away
+        try:
+            nxt[0].click(timeout=3000)
+            page.wait_for_timeout(2000)
+        except Exception:  # noqa: BLE001
+            break
+        html = page.content()
+        if html == before:
+            break
+        out.append(snapshot(html))
+    return out
+
+
+def _show_more(page) -> None:
+    """Press a list's "Vis mere" / "Show more" until it's gone, a few times at most: a list that shows some of its
+    jobs hides the rest from the app otherwise. A cookie banner's buttons are left alone."""
+    for _ in range(MORE_CLICKS):
+        try:
+            buttons = _buttons(page, _MORE)
+            if not buttons:
+                return
+            buttons[0].click(timeout=3000)
+            page.wait_for_timeout(1500)
+        except Exception:  # noqa: BLE001 - a button that went away or can't be pressed
+            return
 
 
 def _frame_texts(page) -> list[list]:

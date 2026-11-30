@@ -84,3 +84,29 @@ def test_a_career_page_that_says_it_has_no_openings_is_not_a_broken_source(fake,
     sources.poll(sid)
     assert db.q1("SELECT last_status FROM sources WHERE id = ?", (sid,))["last_status"].startswith("no openings right now")
     assert not [i for c in health.source_checks() for i in c["items"] if i["id"] == sid]
+
+
+def test_a_job_list_names_the_place_on_each_card(fake):
+    html = ("<ul><li><a href='/job/1'>Senior MuleSoft Integration Developer</a><p>Software, Data &amp; Digital</p><p>Kolding</p></li>"
+            "<li><a href='/job/2'>Senior Mechanical Engineer</a><p>Mechanical Engineering</p><p>Chennai</p></li>"
+            "<li><a href='/job/3'>Udvikler</a><p>Se detaljer</p></li></ul>")
+    items = [{"title": "Senior MuleSoft Integration Developer", "url": "a"}, {"title": "Senior Mechanical Engineer", "url": "b"},
+             {"title": "Udvikler", "url": "c"}, {"title": "Kendt sted", "url": "d", "location": "Horsens"}]
+    sources._places_from_cards(items, html)
+    assert [i.get("location") for i in items] == ["Kolding", "Chennai", None, "Horsens"], "a card without a place gets none"
+
+
+def test_a_page_that_found_nothing_is_looked_at_again_not_remembered(fake, monkeypatch):
+    db.insert("facts", {"category": "skill", "title": "Scrum", "created_at": db.now()})
+    shown = {"html": '<a href="https://x.example/om">Om os</a>'}
+    monkeypatch.setattr(browser, "render", lambda url: (url, shown["html"]))
+    fake.answer = lambda s, u, schema: {"jobs": []} if schema is sources.PAGE_SCHEMA else None
+    sid = db.insert("sources", {"name": "Tom – karriere", "kind": "career", "url": "https://x.example/job",
+                                "interval_minutes": 1440, "created_at": db.now()})
+    sources.poll(sid)
+    assert db.q1("SELECT page_hash FROM sources WHERE id = ?", (sid,))["page_hash"] is None
+    assert not sources.poll(sid).get("unchanged"), "tried again, so the step that follows a job-list link gets its chance"
+    shown["html"] += "<p>We currently have no positions that match your selection.</p>"
+    sources.poll(sid)
+    row = db.q1("SELECT page_hash, last_status FROM sources WHERE id = ?", (sid,))
+    assert row["last_status"].startswith("no openings") and row["page_hash"], "says so in English too, and is remembered"
