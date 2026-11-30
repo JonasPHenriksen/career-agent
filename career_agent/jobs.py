@@ -285,22 +285,11 @@ def parse(job_id: int, use_text: bool = False) -> dict:
     page_title, text, jsonld, board = "", job.get("description") or "", None, ""
     final_url = job["url"]
     if job["url"] and not use_text:
-        try:
-            resp = fetch.ad_page(job["url"])
-            final_url = str(resp.url)
-            html = resp.text
-            jp = fetch.jobposting_jsonld(html)
-            jsonld = fetch.compact_jobposting(jp) if jp else None
-            board = getattr(resp, "board_place", "") or fetch.board_location(html)
-            ctype = (getattr(resp, "headers", None) or {}).get("content-type", "")
-            if "pdf" in ctype.lower() or final_url.lower().split("?")[0].endswith(".pdf"):
-                from . import ingest  # an ad that is a PDF (Lean-On's): its text, not the file's bytes
-
-                page_title, page_text = "", ingest._pdf_text(resp.content)
-            else:
-                page_title, page_text = fetch.html_to_text(html)
-            if len(page_text) > len(text) or not text:
-                text = page_text
+        try:  # the plain page, then the page as a browser shows it (fetch.read_ad; browser-first since 2026-11-30)
+            seen = fetch.read_ad(job["url"])
+            final_url, jsonld, board, page_title = seen.url, seen.jsonld, seen.board, seen.title
+            if len(seen.text) > len(text) or not text:
+                text = seen.text
         except fetch.FetchError as e:
             if e.gone:  # the ad is taken down: never read the text stored when it was found (2026-11-28)
                 db.update("jobs", job_id, {"parse_status": "error", "parse_error": "The ad is gone: its page no longer "
@@ -310,15 +299,6 @@ def parse(job_id: int, use_text: bool = False) -> dict:
             if not text:
                 db.update("jobs", job_id, {"parse_status": "error", "parse_error": str(e)})
                 raise
-    if not use_text and job["url"] and len(text) < MIN_AD_CHARS and len((jsonld or {}).get("description") or "") < MIN_AD_CHARS:
-        from . import browser
-
-        rendered = browser.render(final_url or job["url"])  # a page built in the browser: read it as one shows it
-        if rendered:
-            shown_title, shown = fetch.html_to_text(rendered[1])
-            if len(shown) > len(text):
-                text, page_title = shown, shown_title or page_title
-            board = board or fetch.board_location(rendered[1])
     if not text and not jsonld:
         msg = "No text found on the page (it may need JavaScript). Paste the ad text instead."
         db.update("jobs", job_id, {"parse_status": "error", "parse_error": msg})
@@ -347,12 +327,12 @@ def parse(job_id: int, use_text: bool = False) -> dict:
         db.update("jobs", job_id, {"parse_status": "error", "parse_error": str(e)})
         raise
     d = r.data
-    if not d["is_job_ad"] and not jsonld and not use_text and job["url"]:
-        # Following on from a job board can land on an employer's job list, and some ads only show in a browser:
-        # look once more at the ad's own address as a browser shows it (2026-11-29: Jobindex ads that showed in full).
+    if not d["is_job_ad"] and not jsonld and not use_text and job["url"] and final_url != job["url"]:
+        # Following on from a job board can land on an employer's job list: look once more at the ad's own address
+        # as a browser shows it (2026-11-29: Jobindex ads that showed in full).
         from . import browser
 
-        rendered = browser.render(job["url"])
+        rendered = browser.render(job["url"], ad=True)
         shown_title, shown = fetch.html_to_text(rendered[1]) if rendered else ("", "")
         if len(shown) >= MIN_AD_CHARS and shown != text:
             again = parts[:-1] + [f"<page_text>\n{shown[:lim]}\n</page_text>"]
@@ -958,7 +938,7 @@ def confirm_repeat(copy: dict, original: dict | None) -> str | None:
     if len(text) < CONFIRM_TEXT_CHARS and copy.get("url") and copy.get("readable", True) \
             and not copy.get("link_locked"):
         try:
-            text = max(text, fetch.html_to_text(fetch.ad_page(copy["url"]).text)[1], key=len)
+            text = max(text, fetch.read_ad(copy["url"]).text, key=len)
         except fetch.FetchError:
             pass
     me = {**copy, "description": text}

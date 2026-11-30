@@ -209,11 +209,24 @@ def _employer_links(items: list[dict], page_url: str) -> None:
 
 
 def _career_page(url: str) -> tuple[str, str] | None:
-    """An employer's career page as a browser shows it: most are built in the browser or show their jobs in a frame
-    from a recruitment system (HR-Manager, Emply, Teamtailor, hr-on). None when the browser can't open it."""
+    """A list of jobs (an employer's career page, a job board's results page) as a browser shows it: many are built
+    in the browser or show their jobs in a frame from a recruitment system (HR-Manager, Emply, Teamtailor, hr-on).
+    None when the browser can't open it; the caller then reads the plain page."""
     from . import browser
 
     return browser.render(url)
+
+
+def _list_page(url: str) -> tuple[str, str] | None:
+    """(final url, html) of one more page of a list: in the browser, or plainly when the browser can't open it."""
+    shown = _career_page(url)
+    if shown:
+        return shown
+    try:
+        r = fetch.get(url)
+    except fetch.FetchError:
+        return None
+    return str(r.url), r.text
 
 
 def _page_items(html: str, page_url: str) -> list[dict]:
@@ -528,7 +541,8 @@ def poll(source_id: int) -> dict:
         if src["kind"] == "workday":
             is_feed, items = False, _workday_items(src["url"], src["name"])
         else:
-            shown = _career_page(src["url"]) if src["kind"] == "career" else None
+            # Pages are read as a browser shows them (browser-first since 2026-11-30); feeds are data, read plainly.
+            shown = _career_page(src["url"]) if src["kind"] in ("career", "page") else None
             if shown:
                 is_feed, (final, html) = False, shown
             else:
@@ -572,11 +586,10 @@ def poll(source_id: int) -> dict:
                 if not fresh or len(fresh) >= MAX_NEW_PER_RUN or not robots.allowed(more_url):
                     break
                 time.sleep(PAGE_PAUSE)
-                try:
-                    more_resp = fetch.get(more_url)
-                except fetch.FetchError:
+                more_page = _list_page(more_url)
+                if not more_page:
                     break
-                more = _page_items(more_resp.text, str(more_resp.url))
+                more = _page_items(more_page[1], more_page[0])
                 listings += len(more)
                 new = _unseen(more, seen)
                 if not new:

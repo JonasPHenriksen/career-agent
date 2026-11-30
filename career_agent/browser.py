@@ -1,13 +1,17 @@
-"""A real browser, and the model, for pages the plain fetch can't read.
+"""A real browser, and the model, for every web page the app judges.
 
 Many job pages are built in the browser: the plain fetch gets a menu or "your browser is outdated", while you see the
-ad (2026-11-28: Au2mate's ads, BDO's error page). When the rules can't tell from the plain page, the page is opened
-in a headless Chromium (Playwright) the way your browser opens it, and the rules look again at what it shows. When
-they still can't tell, the model reads the page and answers what you'd answer at a glance: is this a live ad for
-the job, and where is it.
+ad (2026-11-28: Au2mate's ads, BDO's error page). So every page the app reads or judges (an ad, whether it's still
+up, an employer's job list, a job board's results page) is opened in a headless Chromium (Playwright) the way your
+browser opens it, and judged on what it shows (browser-first since 2026-11-30, the user's call: "always do proper
+investigation with playwright"). The plain fetch still goes first, for what only it can tell: that a page doesn't
+exist, that it's a PDF, that a site refuses the app. Feeds, APIs and robots.txt are data, not pages: fetched plainly.
+When the rules still can't tell, the model reads the page and answers what you'd answer at a glance: is this a live
+ad for the job, and where is it.
 
 Limits, on purpose: only pages the site's robots rules allow (as for every fetch), the app's own user agent (no
-pretending to be a person), nothing behind a login, no CAPTCHAs. The model reads at most MODEL_LOOKS_PER_DAY pages a
+pretending to be a person), nothing behind a login, no CAPTCHAs, and a site that refused the app (access.py) is
+not opened in the browser to get around it. Images, fonts and video aren't loaded: a lighter visit, the same text. The model reads at most MODEL_LOOKS_PER_DAY pages a
 day, so it never becomes a batch; every look is kept in state["page_looks"] and shown on Data checks, so a recurring
 pattern can become a free rule at the next source review."""
 from __future__ import annotations
@@ -45,9 +49,15 @@ def available() -> bool:
     return True
 
 
-def render(url: str) -> tuple[str, str] | None:
+_SKIP_RESOURCES = ("image", "media", "font")
+
+
+def render(url: str, ad: bool = False) -> tuple[str, str] | None:
     """(final url, html) of the page as a browser shows it once its scripts have run, or None: no browser, robots
-    say no, or the page won't load. Runs in a worker thread (never inside the web server's event loop)."""
+    say no, or the page won't load. Runs in a worker thread (never inside the web server's event loop).
+
+    A list (ad=False) is opened fully: "show more" pressed, the next pages read. One ad (ad=True) only has its text
+    unfolded ("Læs mere"): never a "see more jobs" or a next page, whose jobs would end up in the ad's text."""
     if not url or not robots.allowed(url):
         return None
     from . import access
@@ -64,13 +74,15 @@ def render(url: str) -> tuple[str, str] | None:
                 b = p.chromium.launch(headless=True)
                 try:
                     page = b.new_page(user_agent=fetch.UA, locale="da-DK")
+                    page.route("**/*", lambda route: route.abort() if route.request.resource_type in _SKIP_RESOURCES
+                               else route.continue_())
                     page.goto(url, wait_until="domcontentloaded", timeout=TIMEOUT_MS)
                     try:
                         page.wait_for_load_state("networkidle", timeout=SETTLE_MS)
                     except Exception:  # noqa: BLE001 - a page that keeps loading still shows what it has
                         pass
-                    _show_more(page)
-                    texts = _frame_texts(page) + _next_pages(page)
+                    _show_more(page, ad)
+                    texts = _frame_texts(page) + ([] if ad else _next_pages(page))
                     if texts:  # into the page itself, where its text is read from (fetch.html_to_text)
                         page.evaluate(_INJECT, texts)
                     return page.url, page.content()
@@ -95,6 +107,7 @@ _INJECT = """frames => {
 
 
 _MORE = re.compile(r"^\s*(?:vis|se|indlæs|hent|load|show|see|view)\s+(?:mere|flere|more|all|alle)(?:\s+\w+)?\s*$", re.I)
+_MORE_TEXT = re.compile(r"^\s*(?:læs|vis|se|read|show|see)\s+(?:mere|more|hele (?:annoncen|opslaget|teksten)|full (?:ad|text|description))\s*$", re.I)
 MORE_CLICKS = 6
 
 
@@ -147,16 +160,21 @@ def _next_pages(page) -> list[list]:
     return out
 
 
-def _show_more(page) -> None:
+def _show_more(page, ad: bool = False) -> None:
     """Press a list's "Vis mere" / "Show more" until it's gone, a few times at most: a list that shows some of its
-    jobs hides the rest from the app otherwise. A cookie banner's buttons are left alone."""
-    for _ in range(MORE_CLICKS):
+    jobs hides the rest from the app otherwise. On an ad, only what unfolds its own text ("Læs mere", "Show full
+    description"), never "Se flere job". A cookie banner's buttons are left alone."""
+    for _ in range(2 if ad else MORE_CLICKS):
         try:
-            buttons = _buttons(page, _MORE)
+            buttons = _buttons(page, _MORE_TEXT if ad else _MORE)
             if not buttons:
                 return
+            before = page.url
             buttons[0].click(timeout=3000)
             page.wait_for_timeout(1500)
+            if page.url != before:  # a link to another page, not a button that unfolds this one: back, and stop
+                page.go_back(wait_until="domcontentloaded", timeout=TIMEOUT_MS)
+                return
         except Exception:  # noqa: BLE001 - a button that went away or can't be pressed
             return
 

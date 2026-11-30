@@ -304,7 +304,7 @@ def no_browser(monkeypatch):
     """Tests never open a real browser (browser.py); a test of it gives render its own pages."""
     from career_agent import browser
 
-    monkeypatch.setattr(browser, "render", lambda url: None)
+    monkeypatch.setattr(browser, "render", lambda url, **k: None)
 
 
 @pytest.fixture(autouse=True)

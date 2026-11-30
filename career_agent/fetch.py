@@ -380,3 +380,57 @@ def ad_page(url: str) -> httpx2.Response:
             best, best_len = cur, n
     best.board_place = place
     return best
+
+
+SHOWN_SHARE = 0.7  # the browser's text is used unless it's clearly less than the plain page's (a cookie wall, an error)
+
+
+class AdRead:
+    """One ad as read: `url` where it was read, `html` and `title`/`text` as shown, `jsonld` (the JobPosting data,
+    from either page), `board` (the place a job board named on the way), `pdf`, and `browser` (True when the text is
+    what a browser showed)."""
+
+    def __init__(self, url: str, html: str = "", title: str = "", text: str = "", jsonld: dict | None = None,
+                 board: str = "", pdf: bool = False, browser: bool = False):
+        self.url, self.html, self.title, self.text, self.jsonld = url, html, title, text, jsonld
+        self.board, self.pdf, self.browser = board, pdf, browser
+
+
+def read_ad(url: str) -> AdRead:
+    """An ad, read the way you'd read it: the plain fetch first, for what only it can tell (the page doesn't exist:
+    FetchError with .gone; a PDF; a job board's teaser leading on to the real ad; a site that refuses the app), then
+    the page that holds the ad opened in a real browser (browser.render, ad=True), whose text is used unless it's
+    clearly less (SHOWN_SHARE). Browser-first since 2026-11-30. Raises FetchError when neither could read it."""
+    from . import access, browser
+
+    plain_html, failed = "", None
+    try:
+        resp = ad_page(url)
+    except FetchError as e:
+        if e.gone or access.closed(url):
+            raise  # gone, or a site that refused the app: not opened in the browser to get around it
+        resp, failed = None, e
+    out = AdRead(url)
+    if resp is not None:
+        out.url = str(resp.url)
+        ctype = ((getattr(resp, "headers", None) or {}).get("content-type") or "").lower()
+        if "pdf" in ctype or out.url.lower().split("?")[0].endswith(".pdf"):
+            from . import ingest  # an ad that is a PDF (Lean-On's): its text, not the file's bytes
+
+            out.text, out.pdf = ingest._pdf_text(resp.content), True
+            return out
+        plain_html = resp.text
+        out.html = plain_html
+        out.title, out.text = html_to_text(plain_html)
+        out.board = getattr(resp, "board_place", "") or board_location(plain_html)
+    shown = browser.render(out.url, ad=True)
+    if shown:
+        title, text = html_to_text(shown[1])
+        if len(text) >= SHOWN_SHARE * len(out.text):
+            out.url, out.html, out.title, out.text, out.browser = shown[0], shown[1], title or out.title, text, True
+        out.board = out.board or board_location(shown[1])
+    elif failed:
+        raise failed
+    jp = (jobposting_jsonld(plain_html) if plain_html else None) or (jobposting_jsonld(shown[1]) if shown else None)
+    out.jsonld = compact_jobposting(jp) if jp else None
+    return out

@@ -32,7 +32,7 @@ def test_a_closed_site_is_skipped_without_asking_and_looked_at_again_later(fake,
 
     db.ex("UPDATE site_access SET recheck_at = ?", (db.days_ago(1),))
     monkeypatch.setattr(fetch.httpx2, "get", lambda url, **k: Resp(url, "<p>Welcome</p>") if "blocky" in url else Resp(url, "", 403))
-    monkeypatch.setattr(browser, "render", lambda url: None)
+    monkeypatch.setattr(browser, "render", lambda url, **k: None)
     out = access.recheck()
     assert "blocky.example" in out["opened"], "the door opened: off the list"
     assert db.q1("SELECT 1 FROM site_access WHERE host = 'jobs.siemens-energy.com'"), "still refused: stays on"
@@ -41,7 +41,7 @@ def test_a_closed_site_is_skipped_without_asking_and_looked_at_again_later(fake,
 def test_a_career_page_is_read_in_the_browser_and_by_the_model_only_when_it_changed(fake, monkeypatch):
     db.insert("facts", {"category": "skill", "title": "Scrum", "created_at": db.now()})
     page = {"html": '<a href="https://jobs.example/1">Udvikler</a><a href="https://jobs.example/about">Om os</a>'}
-    monkeypatch.setattr(browser, "render", lambda url: (url, page["html"]))
+    monkeypatch.setattr(browser, "render", lambda url, **k: (url, page["html"]))
     sid = db.insert("sources", {"name": "Havbro – karriere", "kind": "career", "url": "https://havbro.example/job",
                                 "interval_minutes": 1440, "created_at": db.now()})
     first = sources.poll(sid)
@@ -62,7 +62,7 @@ def test_a_career_page_that_only_links_on_to_its_job_list_is_followed_once_and_r
     db.insert("facts", {"category": "skill", "title": "Scrum", "created_at": db.now()})
     pages = {"https://havbro.example/karriere": '<p>Karriere hos Havbro</p><a href="https://havbro.emply.com/jobs">Se ledige stillinger</a>',
              "https://havbro.emply.com/jobs": '<a href="https://havbro.emply.com/job/1">Udvikler</a>'}
-    monkeypatch.setattr(browser, "render", lambda url: (url, pages[url]) if url in pages else None)
+    monkeypatch.setattr(browser, "render", lambda url, **k: (url, pages[url]) if url in pages else None)
     base = fake.answer
     fake.answer = lambda s, u, schema: ({"jobs": [{"n": 0, "title": "Udvikler", "company": "Havbro", "location": ""}]}
                                         if schema is sources.PAGE_SCHEMA and "Page: https://havbro.emply.com" in u
@@ -77,7 +77,7 @@ def test_a_career_page_that_says_it_has_no_openings_is_not_a_broken_source(fake,
     from career_agent import health
 
     db.insert("facts", {"category": "skill", "title": "Scrum", "created_at": db.now()})
-    monkeypatch.setattr(browser, "render", lambda url: (url, "<p>Vi har i øjeblikket ingen ledige stillinger.</p>"))
+    monkeypatch.setattr(browser, "render", lambda url, **k: (url, "<p>Vi har i øjeblikket ingen ledige stillinger.</p>"))
     fake.answer = lambda s, u, schema: {"jobs": []} if schema is sources.PAGE_SCHEMA else None
     sid = db.insert("sources", {"name": "Nilan – karriere", "kind": "career", "url": "https://nilan.example/job",
                                 "interval_minutes": 1440, "created_at": db.now()})
@@ -99,7 +99,7 @@ def test_a_job_list_names_the_place_on_each_card(fake):
 def test_a_page_that_found_nothing_is_looked_at_again_not_remembered(fake, monkeypatch):
     db.insert("facts", {"category": "skill", "title": "Scrum", "created_at": db.now()})
     shown = {"html": '<a href="https://x.example/om">Om os</a>'}
-    monkeypatch.setattr(browser, "render", lambda url: (url, shown["html"]))
+    monkeypatch.setattr(browser, "render", lambda url, **k: (url, shown["html"]))
     fake.answer = lambda s, u, schema: {"jobs": []} if schema is sources.PAGE_SCHEMA else None
     sid = db.insert("sources", {"name": "Tom – karriere", "kind": "career", "url": "https://x.example/job",
                                 "interval_minutes": 1440, "created_at": db.now()})
@@ -117,7 +117,7 @@ def test_a_page_saying_it_has_no_openings_is_not_followed_elsewhere(fake, monkey
     page = ('<p>Vacant positions</p><p>We currently have no positions that match your selection.</p>'
             '<a href="https://ats.example/vacancies/about">Learn more about this provider</a>')
     opened = []
-    monkeypatch.setattr(browser, "render", lambda url: opened.append(url) or (url, page))
+    monkeypatch.setattr(browser, "render", lambda url, **k: opened.append(url) or (url, page))
     fake.answer = lambda s, u, schema: {"jobs": []} if schema is sources.PAGE_SCHEMA else None
     sid = db.insert("sources", {"name": "Nine – karriere", "kind": "career", "url": "https://ats.example/list",
                                 "interval_minutes": 1440, "created_at": db.now()})
@@ -133,3 +133,15 @@ def test_the_usual_ways_of_saying_there_are_no_openings_are_understood():
                  "There are no open positions right now."):
         assert sources._NO_OPENINGS.search(said), said
     assert not sources._NO_OPENINGS.search("We are always interested in hearing from skilled software professionals")
+
+
+def test_a_job_boards_results_page_is_read_as_the_browser_shows_it(fake, monkeypatch):
+    db.insert("facts", {"category": "skill", "title": "Scrum", "created_at": db.now()})
+    monkeypatch.setattr(fetch.httpx2, "get", lambda url, **k: Resp(url, "<div id='app'>Indlæser…</div>"))
+    opened = []
+    monkeypatch.setattr(browser, "render", lambda url, **k: opened.append((url, k)) or (
+        url, '<a href="https://board.example/job/1">Udvikler</a><a href="https://board.example/om">Om os</a>'))
+    sid = db.insert("sources", {"name": "Board – udvikler", "kind": "page", "url": "https://board.example/jobs",
+                                "interval_minutes": 360, "created_at": db.now()})
+    assert sources.poll(sid)["listings"] == 1, "the plain page shows nothing; the browser shows the job"
+    assert opened[0] == ("https://board.example/jobs", {}), "a list: opened fully, show more and next pages"

@@ -119,39 +119,39 @@ def _title_on_page(title: str | None, text: str) -> bool:
 
 
 def page_state(url: str, title: str | None, company: str | None = None) -> tuple[str, str]:
-    """("open" | "gone" | "unknown", what was found) for one address of an ad. When the plain page doesn't tell, it
-    is opened in a real browser and judged again, and as a last step the model reads it (browser.py)."""
-    if not robots.allowed(url):
-        from . import access
+    """("open" | "gone" | "unknown", what was found) for one address of an ad. The plain fetch first, for what only
+    it can tell (the site says the page doesn't exist; the site refuses the app), then the page as a real browser
+    shows it, whose verdict counts (browser-first since 2026-11-30): a page built in the browser can say "expired"
+    where its plain HTML still carries the ad. When the browser can't open it, the plain page's verdict; when neither
+    tells, the model reads the page as the browser showed it (browser.py)."""
+    from . import access, browser
 
+    if not robots.allowed(url):
         access.record(url, "robots", robots.check(url) or "")
         return "unknown", f"{_host(url)} asks robots not to read it"
+    plain, failed = None, ""
     try:
         r = fetch.get(url)
+        html = r.text if "html" in r.headers.get("content-type", "html").lower() else ""
+        plain = _judge(url, str(r.url), html, title)
     except fetch.FetchError as e:
-        return ("gone", f"{_host(url)} says the page doesn't exist") if e.gone else ("unknown", str(e))
-    html = r.text if "html" in r.headers.get("content-type", "html").lower() else ""
-    state, note = _judge(url, str(r.url), html, title)
-    if state == "unknown" and note.startswith("couldn't tell"):
-        return _in_browser(url, title, company) or (state, note)
-    return state, note
-
-
-def _in_browser(url: str, title: str | None, company: str | None) -> tuple[str, str] | None:
-    """The page as a browser shows it: the rules again, then the model (at most browser.MODEL_LOOKS_PER_DAY)."""
-    from . import browser
-
-    rendered = browser.render(url)
-    if not rendered:
-        return None
-    final, html = rendered
-    state, note = _judge(url, final, html, title)
-    if state != "unknown":
-        return state, f"{note} (opened in a browser)"
-    seen = browser.look(final, html, title, company)
-    if seen and seen["state"] != "unclear":
-        return seen["state"], f"the model read {_host(final)} in a browser: {seen['reason'][:150]}"
-    return None
+        if e.gone:
+            return "gone", f"{_host(url)} says the page doesn't exist"
+        if access.closed(url):
+            return "unknown", str(e)  # a site that refused the app isn't opened in the browser to get around it
+        failed = str(e)
+    rendered = browser.render(url, ad=True)
+    if rendered:
+        state, note = _judge(url, rendered[0], rendered[1], title)
+        if state != "unknown":
+            return state, f"{note} (opened in a browser)"
+    if plain and plain[0] != "unknown":
+        return plain
+    if rendered:
+        seen = browser.look(rendered[0], rendered[1], title, company)
+        if seen and seen["state"] != "unclear":
+            return seen["state"], f"the model read {_host(rendered[0])} in a browser: {seen['reason'][:150]}"
+    return plain or ("unknown", failed)
 
 
 def _judge(url: str, final: str, html: str, title: str | None) -> tuple[str, str]:

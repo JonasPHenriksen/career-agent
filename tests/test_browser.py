@@ -25,7 +25,7 @@ def plain(monkeypatch):
 def shown(monkeypatch):
     """What a browser shows once the page's scripts ran: {url: html}."""
     site: dict = {}
-    monkeypatch.setattr(browser, "render", lambda url: (url, site[url]) if url in site else None)
+    monkeypatch.setattr(browser, "render", lambda url, **k: (url, site[url]) if url in site else None)
     return site
 
 
@@ -120,3 +120,56 @@ def test_an_open_application_page_is_set_aside_not_left_waiting_for_text(fake, m
     assert jobs.parse(job_id)["open_application"]
     job = jobs.get(job_id)
     assert job["status"] == "filtered" and "open-application page" in job["notes"] and jobs.needs_text(job) is None
+
+
+def test_every_ad_is_read_as_the_browser_shows_it_not_only_when_the_plain_page_is_short(fake, monkeypatch):
+    teaser = "<h1>ERP-udvikler</h1><p>" + "Kort teaser om jobbet. " * 40 + "</p>"  # long enough to pass as an ad
+
+    class Page:
+        text, url, headers = teaser, "https://havbro.example/job/1", {"content-type": "text/html"}
+
+    monkeypatch.setattr(fetch, "ad_page", lambda url: Page())
+    asked = []
+    full = teaser.replace("</p>", "Du skal udvikle i Business Central og X++. " * 20 + "</p>")
+    monkeypatch.setattr(browser, "render", lambda url, **k: asked.append((url, k)) or (url, full))
+    job_id, _ = jobs.add_from_url("https://havbro.example/job/1", queue=False)
+    jobs.parse(job_id)
+    reading = next(u for _, u, schema in fake.calls if schema is jobs.PARSE_SCHEMA)
+    assert "Business Central og X++" in reading
+    assert asked == [("https://havbro.example/job/1", {"ad": True})], "opened once, as one ad: no next pages"
+
+
+def test_a_browser_page_showing_much_less_than_the_plain_one_isnt_used(monkeypatch):
+    class Page:
+        text = "<h1>Udvikler</h1><p>" + "Vi søger en udvikler. " * 60 + "</p>"
+        url, headers = "https://e.example/j", {"content-type": "text/html"}
+
+    monkeypatch.setattr(fetch, "ad_page", lambda url: Page())
+    monkeypatch.setattr(browser, "render", lambda url, **k: (url, "<p>Accepter cookies for at se siden.</p>"))
+    seen = fetch.read_ad("https://e.example/j")
+    assert not seen.browser and "Vi søger en udvikler" in seen.text, "a cookie wall doesn't replace the ad"
+
+
+def test_the_browser_has_the_last_word_when_the_plain_page_still_carries_a_closed_ad(fake, plain, shown):
+    data = '<script type="application/ld+json">{"@type": "JobPosting", "title": "ERP-udvikler"}</script>'
+    plain["https://ats.example/job/7"] = data + "<div id='app'></div>"
+    shown["https://ats.example/job/7"] = data + "<p>Stillingen er ikke længere online.</p>"
+    state, note = _real("https://ats.example/job/7", "ERP-udvikler", "Havbro")
+    assert state == "gone" and "opened in a browser" in note
+
+
+def test_a_site_that_refused_the_app_isnt_opened_in_the_browser_to_get_around_it(fake, monkeypatch):
+    from career_agent import access
+
+    opened = []
+    monkeypatch.setattr(browser, "render", lambda url, **k: opened.append(url) or (url, "<p>Udvikler</p>"))
+    access.record("https://walled.example/job/1", "blocked", "HTTP 403 to the app.")
+
+    def refuse(url, timeout=25, skip_closed=True):
+        raise fetch.FetchError("walled.example refuses automated visitors")
+
+    monkeypatch.setattr(fetch, "get", refuse)
+    assert _real("https://walled.example/job/1", "Udvikler", "Havbro")[0] == "unknown"
+    with pytest.raises(fetch.FetchError):
+        fetch.read_ad("https://walled.example/job/1")
+    assert opened == []

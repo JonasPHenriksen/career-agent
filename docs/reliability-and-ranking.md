@@ -9,9 +9,12 @@ The app has three zones, and they fail in different ways.
 
 1. **The edge: getting the ad from the internet.** Job boards hide the place outside the ad text, give teasers
    instead of ads, keep dead ads around, build pages in the browser, and change without warning. This never
-   settles. It is kept under control, not finished: rules for the common cases, a real browser and the model for
-   the rest (`browser.py`), checks that flag what still goes wrong (`health.py`), and a source review every four
-   weeks (a to-do on Today).
+   settles. It is kept under control, not finished: every page the app reads or judges is opened in a real browser
+   (`browser.py`, browser-first since 2026-11-30), rules for the common cases, the model when the rules can't tell,
+   checks that flag what still goes wrong (`health.py`), and a source review every four weeks (a to-do on Today).
+   The plain fetch still goes first for what only it can tell (a page that doesn't exist, a PDF, a site that refuses
+   the app); feeds, APIs and robots.txt are data and stay plain. A site that refused the app is never opened in the
+   browser to get around it.
 2. **Interpretation: turning an ad into a record.** Title, employer, place, work mode, deadline, and the judgments
    on top (screening, repeats, fit). The model handles the variety well but is probabilistic: right almost always,
    now and then a bit off. The weekly ad-reading check and the weekly proof measure how often.
@@ -45,7 +48,7 @@ applying (ten seconds). When a check finds a new kind of mistake, it becomes a n
 
 More sites block robots and AI crawlers, put pages behind logins, and detect automated browsers. Job ads are a
 partial exception: employers pay to have them seen, most career sites mark ads up for machines (schema.org
-JobPosting), and recruitment systems publish feeds. The app reads a few hundred pages a week for one person and
+JobPosting), and recruitment systems publish feeds. The app reads a few hundred pages a day for one person (in a browser, without images, fonts or video) and
 respects robots rules, which is not what the blocking aims at.
 
 If it gets worse, the bookmark collection still works (it is the user browsing, not a bot), and an ad can always be
