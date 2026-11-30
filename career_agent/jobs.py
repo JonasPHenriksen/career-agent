@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from datetime import date, datetime
 
 from . import companies, db, fetch, jobkinds, llm, notify, places, profile, retrieval, settings, tasks
@@ -769,7 +770,25 @@ def _source_name(source_id: int | None) -> str:
     return row["name"] if row else "added by hand"
 
 
+_repeat_lock = threading.Lock()
+
+
 def mark_repeat(job_id: int, original: dict, why: str = "same company and title") -> None:
+    """Set this job aside as a repeat of `original`, or rather of the copy that stands: the original is read afresh
+    and followed to it, one at a time. Two workers reading two copies of one ad at once each judged theirs a repeat
+    of the other, and both were hidden (2026-11-28: The Tech Collective / Implement, found 2026-11-30). A chain that
+    leads back to this job means the other copy already gave way to it: nothing to set aside."""
+    with _repeat_lock:
+        seen, cur = {job_id}, db.q1("SELECT * FROM jobs WHERE id = ?", (original["id"],))
+        while cur and cur["duplicate_of"] and cur["id"] not in seen:
+            seen.add(cur["id"])
+            cur = db.q1("SELECT * FROM jobs WHERE id = ?", (cur["duplicate_of"],))
+        if not cur or cur["id"] == job_id:
+            return
+        _mark_repeat(job_id, {**original, **cur} if cur["id"] == original["id"] else cur, why)
+
+
+def _mark_repeat(job_id: int, original: dict, why: str) -> None:
     if original["id"] == job_id:  # two feeds brought the same ad at once and it was stored once: nothing to set aside
         return
     if original.get("status") == "dismissed":

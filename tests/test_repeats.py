@@ -258,3 +258,21 @@ def test_a_job_is_never_set_aside_as_a_repeat_of_itself(fake):
     assert jobs.tidy_after_update()["self_repeats"] == 1
     fixed = _job("https://jobindex.example/1")
     assert fixed["duplicate_of"] is None and "repeat of itself" in fixed["notes"]
+
+
+def test_two_copies_judged_at_once_never_hide_each_other(fake):
+    from career_agent import db, jobs
+
+    a = db.insert("jobs", {"url": "https://a.example/1", "title": "Senior Engineer", "company_name": "Havbro",
+                           "status": "new", "parse_status": "parsed", "created_at": db.now()})
+    b = db.insert("jobs", {"url": "https://b.example/1", "title": "Senior Engineer", "company_name": "Havbro A/S",
+                           "status": "new", "parse_status": "parsed", "created_at": db.now()})
+    stale_a, stale_b = jobs.get(a), jobs.get(b)  # what each worker saw before either had decided
+    jobs.mark_repeat(a, stale_b, "the same opening")
+    jobs.mark_repeat(b, stale_a, "the same opening")
+    assert jobs.get(a)["duplicate_of"] == b and jobs.get(b)["status"] == "new", "one stands, the other points to it"
+    c = db.insert("jobs", {"url": "https://c.example/1", "title": "Senior Engineer", "company_name": "Havbro",
+                           "status": "new", "parse_status": "parsed", "created_at": db.now()})
+    jobs.mark_repeat(c, stale_a, "the same opening")
+    assert jobs.get(c)["duplicate_of"] == b, "followed on to the copy that stands"
+    assert str(b) in jobs.get(c)["notes"]
