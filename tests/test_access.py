@@ -110,3 +110,18 @@ def test_a_page_that_found_nothing_is_looked_at_again_not_remembered(fake, monke
     sources.poll(sid)
     row = db.q1("SELECT page_hash, last_status FROM sources WHERE id = ?", (sid,))
     assert row["last_status"].startswith("no openings") and row["page_hash"], "says so in English too, and is remembered"
+
+
+def test_a_page_saying_it_has_no_openings_is_not_followed_elsewhere(fake, monkeypatch):
+    db.insert("facts", {"category": "skill", "title": "Scrum", "created_at": db.now()})
+    page = ('<p>Vacant positions</p><p>We currently have no positions that match your selection.</p>'
+            '<a href="https://ats.example/vacancies/about">Learn more about this provider</a>')
+    opened = []
+    monkeypatch.setattr(browser, "render", lambda url: opened.append(url) or (url, page))
+    fake.answer = lambda s, u, schema: {"jobs": []} if schema is sources.PAGE_SCHEMA else None
+    sid = db.insert("sources", {"name": "Nine – karriere", "kind": "career", "url": "https://ats.example/list",
+                                "interval_minutes": 1440, "created_at": db.now()})
+    sources.poll(sid)
+    assert opened == ["https://ats.example/list"], "nothing followed"
+    assert db.q1("SELECT last_status FROM sources WHERE id = ?", (sid,))["last_status"].startswith("no openings")
+    assert sources._job_list_link(page, "https://ats.example/list") is None, "a link is judged by what it says"

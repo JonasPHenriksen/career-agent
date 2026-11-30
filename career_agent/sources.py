@@ -172,8 +172,8 @@ def _job_list_link(html: str, page_url: str) -> str | None:
     so ("Ledige stillinger", "See all jobs"). None when there is none, or it's the page itself."""
     here = page_url.split("#")[0].rstrip("/")
     links = [l for l in fetch.page_links(html, page_url, limit=600) if l["url"].split("#")[0].rstrip("/") != here]
-    ats = [l for l in links if _ATS_HOST.search(urlparse(l["url"]).hostname or "") and _JOB_LIST_TEXT.search(l["text"] + " " + l["url"])]
-    said = [l for l in links if _JOB_LIST_TEXT.search(l["text"])]
+    said = [l for l in links if _JOB_LIST_TEXT.search(l["text"])]  # by what the link says, never its address alone
+    ats = [l for l in said if _ATS_HOST.search(urlparse(l["url"]).hostname or "")]
     pick = (ats or said or [None])[0]
     return pick["url"] if pick and robots.allowed(pick["url"]) else None
 
@@ -546,7 +546,7 @@ def poll(source_id: int) -> dict:
                     db.update("sources", source_id, {"last_status": "waiting: today's page reads are used up"})
                     return {"listings": 0, "new": 0, "kept": 0, "waiting": True}
                 items = _page_items(html, final)
-                if src["kind"] == "career" and not items:
+                if src["kind"] == "career" and not items and not _NO_OPENINGS.search(fetch.html_to_text(html)[1]):
                     # The career page only links on to the job list, often in a recruitment system: follow it once,
                     # and use it from then on (2026-11-30: 10 of 22 career pages found nothing).
                     onward = _job_list_link(html, final)
