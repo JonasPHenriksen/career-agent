@@ -1,6 +1,8 @@
 """Sites the app can't read are skipped and looked at again later; career pages are read only when they change."""
 from __future__ import annotations
 
+import pytest
+
 from career_agent import access, browser, db, fetch, settings, sources
 
 
@@ -145,3 +147,52 @@ def test_a_job_boards_results_page_is_read_as_the_browser_shows_it(fake, monkeyp
                                 "interval_minutes": 360, "created_at": db.now()})
     assert sources.poll(sid)["listings"] == 1, "the plain page shows nothing; the browser shows the job"
     assert opened[0] == ("https://board.example/jobs", {}), "a list: opened fully, show more and next pages"
+
+
+def test_every_request_asks_robots_first_redirects_included(monkeypatch):
+    from career_agent import robots
+
+    monkeypatch.setattr(robots, "rules_for", lambda url: [(False, "/")] if "closed.example" in url else [])
+    asked = []
+
+    def get(url, **k):
+        asked.append(url)
+        if url == "https://open.example/job/1":
+            r = Resp(url, "", 302)
+            r.headers = {"location": "https://closed.example/job/1"}
+            return r
+        if url == "https://open.example/old":
+            r = Resp(url, "", 301)
+            r.headers = {"location": "/new"}
+            return r
+        return Resp(url, "<p>ok</p>")
+
+    monkeypatch.setattr(fetch.httpx2, "get", get)
+    for url in ("https://closed.example/job/1", "https://open.example/job/1"):
+        with pytest.raises(fetch.FetchError) as e:
+            fetch.get(url)
+        assert e.value.robots and "Disallow: /" in str(e.value)
+    assert asked == ["https://open.example/job/1"], "a forbidden address is never requested, not even as a redirect"
+    assert str(fetch.get("https://open.example/old").url) == "https://open.example/new", "allowed redirects are followed"
+    asked.clear()
+    fetch.get("https://closed.example/robots.txt", obey_robots=False)
+    assert asked == ["https://closed.example/robots.txt"], "robots.txt itself is always asked"
+
+
+def test_an_ad_the_robots_rules_forbid_is_never_read_and_says_why(fake, monkeypatch):
+    from career_agent import jobs, robots
+
+    monkeypatch.setattr(robots, "rules_for", lambda url: [(False, "/")] if "closed.example" in url else [])
+
+    def never(url, **k):
+        raise AssertionError(f"requested {url}")
+
+    monkeypatch.setattr(fetch.httpx2, "get", never)
+    jid = db.insert("jobs", {"url": "https://closed.example/jobs/1", "title": "Udvikler", "company_name": "Havbro",
+                             "description": "Kort teaser fra feedet.", "status": "new", "parse_status": "pending",
+                             "created_at": db.now(), "updated_at": db.now()})
+    with pytest.raises(fetch.FetchError):
+        jobs.parse(jid)
+    err = jobs.get(jid)["parse_error"]
+    assert "closed.example doesn't let robots read this page" in err and "paste the full ad text" in err
+    assert not any(c[2] is jobs.PARSE_SCHEMA for c in fake.calls), "nothing to read: no model"

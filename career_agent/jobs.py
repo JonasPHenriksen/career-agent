@@ -283,7 +283,7 @@ def parse(job_id: int, use_text: bool = False) -> dict:
             return {"title": job["title"], "skipped": skip[1]}
     db.update("jobs", job_id, {"parse_status": "parsing", "parse_error": None})
     page_title, text, jsonld, board = "", job.get("description") or "", None, ""
-    final_url = job["url"]
+    final_url, refused = job["url"], ""
     if job["url"] and not use_text:
         try:  # the plain page, then the page as a browser shows it (fetch.read_ad; browser-first since 2026-11-30)
             seen = fetch.read_ad(job["url"])
@@ -296,6 +296,7 @@ def parse(job_id: int, use_text: bool = False) -> dict:
                                            "exists.", "gone_at": job["gone_at"] or db.now(), "checked_at": db.now(),
                                            "check_note": "the page doesn't exist"})
                 return {"title": job["title"], "skipped": "ad gone"}
+            refused = str(e) if e.robots else ""  # the site's robots rules say no: only the feed's text is used
             if not text:
                 db.update("jobs", job_id, {"parse_status": "error", "parse_error": str(e)})
                 raise
@@ -306,7 +307,9 @@ def parse(job_id: int, use_text: bool = False) -> dict:
     ad_chars = max(len(text), len((jsonld or {}).get("description") or ""))
     if not use_text and ad_chars < MIN_AD_CHARS:  # the page couldn't be read, and the feed only gave a teaser
         msg = (f"Only a teaser of the ad could be read ({ad_chars} characters): too little to judge the job. "
-               "Paste the full ad text.")
+               "Paste the full ad text.") if not refused else (
+               f"{refused.split(' Open it')[0]} The feed gave only a teaser ({ad_chars} characters): paste the full "
+               "ad text.")
         db.update("jobs", job_id, {"parse_status": "error", "parse_error": msg})
         raise fetch.FetchError(msg)
 

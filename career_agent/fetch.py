@@ -24,8 +24,10 @@ class FetchError(Exception):
     (no answer, no network), and `later` when it asked robots to slow down: both are worth trying again later,
     unlike a page that's gone or blocked. `gone` is True when the site says there is no such page (404, 410)."""
 
-    def __init__(self, message: str, connection: bool = False, later: bool = False, gone: bool = False):
+    def __init__(self, message: str, connection: bool = False, later: bool = False, gone: bool = False,
+                 robots: bool = False):
         super().__init__(message)
+        self.robots = robots  # the site's robots rules don't let the app read this address
         self.connection = connection
         self.later = later
         self.gone = gone
@@ -57,20 +59,27 @@ def _retry_after(r: httpx2.Response, default: float) -> float:
         return default
 
 
-def get(url: str, timeout: float = 25, skip_closed: bool = True) -> httpx2.Response:
-    if urlparse(url).scheme not in ("http", "https"):
-        raise FetchError("Only http(s) links can be fetched.")
-    if skip_closed:  # a site on the list of sites the app can't read is not knocked on again (access.py)
-        from . import access
+MAX_REDIRECTS = 10
 
-        row = access.closed(url)
-        if row:
-            raise FetchError(f"Not read: {access.why(row)}. It's on the list of sites the app can't read "
-                             "(Data checks); open the ad in your browser and paste its text if you want it.")
+
+def _robots_say_no(url: str) -> None:
+    """Raise when the site's robots rules forbid this address (a FetchError with .robots). Raises a connection
+    FetchError when the site can't be reached to ask, so the caller tries again later instead of guessing."""
+    from . import robots
+
+    rule = robots.blocking_rule(robots.rules_for(url), url)
+    if rule:
+        host = urlparse(url).netloc.lower().removeprefix("www.")
+        raise FetchError(f"{host} doesn't let robots read this page (rule: Disallow: {rule}). Open it in your browser "
+                         "and paste the ad's text if you want it.", robots=True)
+
+
+def _request(url: str, timeout: float) -> httpx2.Response:
+    """One request, at this site's pace, waiting and trying again when it asks robots to slow down (429)."""
     for wait in (*SLOW_DOWN_WAITS, None):
         _pace(url)
         try:
-            r = httpx2.get(url, headers=HEADERS, follow_redirects=True, timeout=timeout)
+            r = httpx2.get(url, headers=HEADERS, follow_redirects=False, timeout=timeout)
         except httpx2.TimeoutException as e:
             raise FetchError("The site took too long to answer.", connection=True) from e
         except httpx2.TransportError as e:
@@ -78,10 +87,38 @@ def get(url: str, timeout: float = 25, skip_closed: bool = True) -> httpx2.Respo
         except httpx2.HTTPError as e:
             raise FetchError(f"Couldn't load the page ({e.__class__.__name__}).") from e
         if r.status_code != 429:
-            break
+            return r
         if wait is None:
             raise FetchError("The site asked robots to slow down (HTTP 429). It will be tried again later.", later=True)
         time.sleep(_retry_after(r, wait))
+
+
+def get(url: str, timeout: float = 25, skip_closed: bool = True, obey_robots: bool = True) -> httpx2.Response:
+    """One page. Every address on the way, each redirect included, is asked against the site's robots rules before
+    it's requested (obey_robots; off only for robots.txt itself): a redirect can be the very address the rules
+    forbid (2026-11-30: an hr-on ad, Disallow: /, redirected on to the employer). A site on the list of sites the
+    app can't read is not knocked on again (skip_closed, access.py)."""
+    if urlparse(url).scheme not in ("http", "https"):
+        raise FetchError("Only http(s) links can be fetched.")
+    for _ in range(MAX_REDIRECTS + 1):
+        if skip_closed:
+            from . import access
+
+            row = access.closed(url)
+            if row:
+                raise FetchError(f"Not read: {access.why(row)}. It's on the list of sites the app can't read "
+                                 "(Data checks); open the ad in your browser and paste its text if you want it.")
+        if obey_robots:
+            _robots_say_no(url)
+        r = _request(url, timeout)
+        location = (getattr(r, "headers", None) or {}).get("location") if 300 <= r.status_code < 400 else None
+        if not location:
+            break
+        url = urljoin(str(r.url), location)
+        if urlparse(url).scheme not in ("http", "https"):
+            raise FetchError("The page sent the app somewhere it can't follow.")
+    else:
+        raise FetchError("The site sent the app round in circles (too many redirects).")
     if r.status_code in (401, 403, 999):
         from . import access
 
@@ -407,8 +444,8 @@ def read_ad(url: str) -> AdRead:
     try:
         resp = ad_page(url)
     except FetchError as e:
-        if e.gone or access.closed(url):
-            raise  # gone, or a site that refused the app: not opened in the browser to get around it
+        if e.gone or e.robots or access.closed(url):
+            raise  # gone, or a site that said no to the app: not opened in the browser to get around it
         resp, failed = None, e
     out = AdRead(url)
     if resp is not None:

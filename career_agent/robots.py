@@ -1,4 +1,5 @@
-"""A site's rules for automated access (robots.txt), checked before the app reads a job source on its own.
+"""A site's rules for automated access (robots.txt), checked before every page the app requests (fetch.get, each
+redirect included, since 2026-11-30) and every page it opens in the browser (browser.render).
 
 Matching follows the standard (RFC 9309, as Google reads it): the rules for "User-agent: *", `*` matches anything,
 `$` ends the address, and the longest matching rule wins, with Allow winning a tie."""
@@ -63,7 +64,7 @@ def rules_for(url: str) -> list[tuple[bool, str]]:
     if hit and time.monotonic() - hit[0] < CACHE_SECONDS:
         return hit[1]
     try:
-        resp = fetch.get(origin + "/robots.txt", timeout=15, skip_closed=False)  # always asked, list or not
+        resp = fetch.get(origin + "/robots.txt", timeout=15, skip_closed=False, obey_robots=False)  # always asked
         text = resp.text if "html" not in resp.headers.get("content-type", "").lower() else ""
     except fetch.FetchError as e:
         if e.connection:
