@@ -159,7 +159,9 @@ def _page_read_allowed() -> bool:
 
 _NO_OPENINGS = re.compile(r"ingen ledige stillinger|ikke (?:nogen|nogle) ledige stillinger|no (?:current )?(?:vacancies|"
                           r"open positions|openings)|there are no (?:open|available) (?:positions|jobs)|"
-                          r"(?:we )?currently have no (?:positions|vacancies|openings)|har ingen ledige", re.I)
+                          r"(?:we )?currently have no (?:positions|vacancies|openings|jobs)|har ingen ledige|"
+                          r"(?:do not|don't) (?:currently )?have any (?:available |open )?(?:positions|vacancies|openings|jobs)",
+                          re.I)  # the last two since 2026-11-30 (EIVA, Schur's Emply page)
 _JOB_LIST_TEXT = re.compile(r"ledige.?stillinger|se (?:alle )?(?:ledige )?(?:job|stillinger)|alle (?:job|stillinger)|"
                             r"job ?openings|open positions|vacancies|vacant positions|all jobs|see (?:all )?jobs|"
                             r"current openings|stillingsopslag|søg job|find job", re.I)

@@ -129,7 +129,7 @@ def add(name: str, town: str, url: str = "", daily: bool = False, note: str = ""
         elif (row := db.q1("SELECT id FROM sources WHERE url = ?", (url,))):
             out["source"] = row["id"]
         else:
-            out["source"] = db.insert("sources", {"name": f"{c['name']} – karriere", "kind": "career", "url": url,
+            out["source"] = db.insert("sources", {"name": f"{c['name']} – karriere (lokal)", "kind": "career", "url": url,
                                                   "enabled": 1, "interval_minutes": 1440, "created_at": db.now()})
     return out
 

@@ -125,3 +125,11 @@ def test_a_page_saying_it_has_no_openings_is_not_followed_elsewhere(fake, monkey
     assert opened == ["https://ats.example/list"], "nothing followed"
     assert db.q1("SELECT last_status FROM sources WHERE id = ?", (sid,))["last_status"].startswith("no openings")
     assert sources._job_list_link(page, "https://ats.example/list") is None, "a link is judged by what it says"
+
+
+def test_the_usual_ways_of_saying_there_are_no_openings_are_understood():
+    for said in ("Vi har i øjeblikket ingen ledige stillinger.", "We currently have no positions that match your selection.",
+                 "We currently have no jobs available.", "We do not currently have any available positions in this department.",
+                 "There are no open positions right now."):
+        assert sources._NO_OPENINGS.search(said), said
+    assert not sources._NO_OPENINGS.search("We are always interested in hearing from skilled software professionals")
