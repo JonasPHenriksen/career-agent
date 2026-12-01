@@ -154,7 +154,7 @@ def test_the_queue_works_only_while_someone_has_the_app_open(fake, monkeypatch):
     assert ran == [] and db.q1("SELECT status FROM tasks WHERE id = ?", (tid,))["status"] == "queued", "waits for you"
 
     TestClient(app).get("/api/queue")
-    assert tasks.waits_for_you(), "./agent run's status checks aren't a person"
+    assert tasks.waits_for_you(), "health checks of /api/queue aren't a person"
 
     asyncio.run(spin(until_done=True, visit_after=0.2))
     assert ran == ["maintenance"], "opening the app starts the work"

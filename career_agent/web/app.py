@@ -117,7 +117,7 @@ async def local_guard(request: Request, call_next):
         origin = request.headers.get("origin")
         if origin and origin != "null" and not (own_host(_hostname(origin)) and _netloc(origin) == host.lower()):
             return PlainTextResponse("Cross-site request blocked", status_code=403)
-    if not request.url.path.startswith("/static") and request.url.path != "/api/queue":  # /api/queue: ./agent run
+    if not request.url.path.startswith("/static") and request.url.path != "/api/queue":  # /api/queue: health checks
         tasks.seen()  # someone has the app open: the queue may work (Settings → Automation)
     return await call_next(request)
 
@@ -1925,7 +1925,7 @@ def tasks_indicator(request: Request):
 
 @app.get("/api/queue")
 def api_queue():
-    """What the background queue is doing (used by `./agent run` to know when the work is done)."""
+    """What the background queue is doing, for health checks: asking doesn't count as someone having the app open."""
     return tasks.queue_state()
 
 

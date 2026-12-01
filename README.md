@@ -9,33 +9,15 @@ You stay in charge of one thing: nothing is ever sent without you pressing Send.
 ## Start it
 
 ```bash
-./agent start
+./start.sh
 ```
 
-It starts the app and opens <http://127.0.0.1:8765>; Ollama (the local models) is started only when a step is
-set to a local model. The first run installs what it needs. When you're done:
+It starts the app and opens <http://127.0.0.1:8765>. The first run installs what it needs. Ctrl+C stops it;
+stopping in the middle of work is safe: unfinished tasks go back in the queue and run on the next start. To have it
+run all day, run it as a service on a server ([On a server](#on-a-server)).
 
-```bash
-./agent stop
-```
-
-That stops the app, unloads the models and quits Ollama, so nothing is left running. `./agent status` shows what
-is running.
-
-To let it work through everything on its own and then switch itself off:
-
-```bash
-./agent run
-```
-
-It starts everything, checks your job sources, reads and scores new jobs, writes drafts for your best-ranked jobs, and
-stops everything when the queue is empty (or after 6 hours: `--max-hours 2` changes that). Review the results the
-next time you start it. Stopping in the middle of work is safe: unfinished tasks go back in the queue and run on the next start.
-While it runs, the Mac is kept from idle-sleeping so long jobs can finish (closing the lid still sleeps it). It
-needs **Work only while the app is open** switched off under Settings → Automation, since nobody has a page open.
-
-To end a long job for good, `./agent cancel` drops everything that is waiting in the queue and stops (the Tasks
-page has the same button). To open the app without it starting any work, switch on **Hold all automatic work**
+To end a long job for good, **Cancel everything waiting** on the Tasks page drops everything that is waiting in the
+queue. To open the app without it starting any work, switch on **Hold all automatic work**
 under Settings → Automation: no job sources are checked and no model is used until you press Resume in the banner
 at the top. What you start yourself still runs.
 
@@ -304,14 +286,11 @@ Claude as the Writing model).
 Before anything goes to a cloud model, ID numbers (CPR, etc.), bank and card numbers are removed.
 Your contact details are never sent: they're added to the PDFs locally.
 
-## Running it only when you want it
+## Running it
 
-By default nothing runs on its own: `./agent start` starts everything and `./agent stop` stops everything. While
-it runs it checks job sources, drafts applications and sends macOS notifications (drafting an application, draft ready,
-a daily summary). `./agent stop --keep-ollama` leaves Ollama running if you use it for other things.
-
-If you'd rather have it start at login and stay in the background, run `scripts/install-autostart.sh` (undo with
-`scripts/uninstall-autostart.sh`). It then uses memory and battery all the time, and Ollama has to be running too.
+Nothing runs while the app is stopped. While it runs it checks job sources, drafts applications and sends
+notifications (drafting an application, draft ready, a daily summary): macOS notifications on a Mac, and on a server
+whatever `CAREER_AGENT_NOTIFY_CMD` sends.
 
 ### On a server
 

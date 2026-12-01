@@ -514,7 +514,7 @@ def catch_up() -> dict:
 
 
 def queue_state() -> dict:
-    """What the queue is doing, for the page header and `./agent run`."""
+    """What the queue is doing, for the page header and health checks (/api/queue)."""
     now = db.now()
     running = db.scalar("SELECT COUNT(*) FROM tasks WHERE status = 'running'") or 0
     queued = db.q("SELECT run_after FROM tasks WHERE status = 'queued'")
