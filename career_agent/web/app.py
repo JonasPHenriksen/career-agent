@@ -276,11 +276,18 @@ def today(request: Request):
 
 
 def _settled_failure(task: dict) -> bool:
-    """A failed reading of an ad that isn't an error of the app's: the job waits for you to paste its ad (it's in
-    the list of jobs the app couldn't read), its ad is gone, or it was set aside or deleted since."""
+    """A failure that isn't, or no longer is, an error of the app's. A failed reading of an ad: the job waits for you
+    to paste its ad (it's in the list of jobs the app couldn't read), its ad is gone, or it was set aside or deleted
+    since. A failed check of a job source: the source has been checked fine since, or it was switched off or deleted
+    (2026-12-01: two Siemens Energy failures stayed up after the source was moved on to Omterra)."""
+    payload = json.loads(task["payload"] or "{}")
+    if task["kind"] == "poll_source":
+        src = db.q1("SELECT enabled, last_status, last_run_at FROM sources WHERE id = ?", (payload.get("source_id") or 0,))
+        return (not src or not src["enabled"]
+                or (src["last_status"] != "error" and (src["last_run_at"] or "") > (task["finished_at"] or "")))
     if task["kind"] != "parse_job":
         return False
-    job = jobs.get(json.loads(task["payload"] or "{}").get("job_id") or 0)
+    job = jobs.get(payload.get("job_id") or 0)
     return (not job or bool(job["gone_at"]) or job["status"] in ("filtered", "dismissed") or bool(job["duplicate_of"])
             or jobs.needs_text(job) is not None)
 

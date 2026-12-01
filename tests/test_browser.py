@@ -211,3 +211,28 @@ def test_failed_reads_that_wait_for_a_paste_or_are_gone_stay_off_the_failed_work
     assert "Only a teaser of the ad could be read (72" not in page and "Page not found" not in page
     assert teaser in [r["id"] for r in jobs.needing_text()], "it's in the list of jobs the app couldn't read instead"
     assert teaser in adcheck.to_check(), "and the ad check looks whether its ad is still there"
+
+
+def test_a_failed_source_check_leaves_the_failed_work_box_once_the_source_is_fine_again(fake):
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from career_agent.web.app import app
+
+    moved = db.insert("sources", {"name": "Omterra – Danmark", "kind": "page", "url": "https://jobs.omterra.example/jobs",
+                                  "last_status": "error", "last_error": "Not read", "last_run_at": db.days_ago(0.5),
+                                  "created_at": db.now()})
+    off = db.insert("sources", {"name": "Dinel – karriere", "kind": "career", "url": "https://dinel.example/job",
+                                "enabled": 0, "created_at": db.now()})
+    for sid, err in ((moved, "Not read: jobs.old.example refuses automated visitors"),
+                     (off, "Couldn't load the page (ConnectError).")):
+        db.insert("tasks", {"kind": "poll_source", "payload": json.dumps({"source_id": sid}), "ref": f"source:{sid}",
+                            "status": "error", "error": err, "created_at": db.days_ago(0.5),
+                            "finished_at": db.days_ago(0.5)})
+    page = lambda: TestClient(app).get("/").text
+    assert "jobs.old.example refuses automated visitors" in page(), "still failing: it shows"
+    assert "ConnectError" not in page(), "a source switched off since isn't failed work"
+    db.update("sources", moved, {"last_status": "20 listings, 3 new, 1 kept for review", "last_error": None,
+                                 "last_run_at": db.now()})
+    assert "jobs.old.example refuses automated visitors" not in page(), "checked fine since: settled"
