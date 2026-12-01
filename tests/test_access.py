@@ -13,7 +13,7 @@ class Resp:
 
 
 def test_a_closed_site_is_skipped_without_asking_and_looked_at_again_later(fake, monkeypatch):
-    assert access.seed() == 4 and access.seed() == 0, "seeded once"
+    assert access.seed() == 3 and access.seed() == 0, "seeded once"
     asked = []
     monkeypatch.setattr(fetch.httpx2, "get", lambda url, **k: asked.append(url) or Resp(url, "<p>ok</p>"))
     try:
@@ -37,7 +37,7 @@ def test_a_closed_site_is_skipped_without_asking_and_looked_at_again_later(fake,
     monkeypatch.setattr(browser, "render", lambda url, **k: None)
     out = access.recheck()
     assert "blocky.example" in out["opened"], "the door opened: off the list"
-    assert db.q1("SELECT 1 FROM site_access WHERE host = 'jobs.siemens-energy.com'"), "still refused: stays on"
+    assert db.q1("SELECT 1 FROM site_access WHERE host = 'linkedin.com'"), "still refused: stays on"
 
 
 def test_a_career_page_is_read_in_the_browser_and_by_the_model_only_when_it_changed(fake, monkeypatch):
@@ -203,3 +203,24 @@ def test_a_career_page_showing_a_recruitment_systems_list_in_a_frame_is_followed
             '<iframe id="jobs" src="https://www.humanchart.dk/careers/abc"></iframe><a href="/kontakt">Kontakt</a>')
     assert sources._job_list_link(html, "https://steel.example/ledige-stillinger/") == "https://www.humanchart.dk/careers/abc"
     assert sources._job_list_link('<iframe src="https://maps.example/embed"></iframe>', "https://x.example/job") is None
+
+
+def test_a_career_page_whose_job_list_frame_robots_forbid_is_switched_off_and_says_why(fake, monkeypatch):
+    from career_agent import health, robots
+
+    db.insert("facts", {"category": "skill", "title": "Scrum", "created_at": db.now()})
+    monkeypatch.setattr(robots, "rules_for", lambda url: [(False, "/")] if "elvium.com" in url else [])
+    # As SCU's page showed on 2026-12-01: the list's frame isn't opened, so only its heading is left.
+    page = ('<p>Ledige stillinger</p><iframe src="https://www.googletagmanager.com/ns.html?id=1"></iframe>'
+            '<iframe src=" https://app.elvium.com/da/organizations/scu/job_postings/export?referer_host=www.scu.example">'
+            '</iframe><a href="https://scu.example/kontakt">Kontakt</a>')
+    monkeypatch.setattr(browser, "render", lambda url, **k: (url, page))
+    fake.answer = lambda s, u, schema: {"jobs": []} if schema is sources.PAGE_SCHEMA else None
+    sid = db.insert("sources", {"name": "SCU – karriere", "kind": "career", "url": "https://scu.example/job",
+                                "interval_minutes": 1440, "created_at": db.now()})
+    assert "switched off" in sources.poll(sid)["skipped"]
+    row = db.q1("SELECT enabled, last_status, last_error FROM sources WHERE id = ?", (sid,))
+    assert row["enabled"] == 0 and row["last_status"] == "error" and "app.elvium.com" in row["last_error"]
+    assert db.q1("SELECT reason FROM site_access WHERE host = 'app.elvium.com'")["reason"] == "robots"
+    assert not [i for c in health.source_checks() for i in c["items"] if i["id"] == sid], "no longer a hole"
+    assert sid not in [s["id"] for s in sources.due()], "and isn't checked again"

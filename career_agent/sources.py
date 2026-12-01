@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import time
+from html import unescape
 from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlparse, urlunparse
 
 import feedparser
@@ -166,7 +167,17 @@ _JOB_LIST_TEXT = re.compile(r"ledige.?stillinger|se (?:alle )?(?:ledige )?(?:job
                             r"job ?openings|open positions|vacancies|vacant positions|all jobs|see (?:all )?jobs|"
                             r"current openings|stillingsopslag|søg job|find job", re.I)
 _ATS_HOST = re.compile(r"hr-manager|emply|teamtailor|hr-on\.com|talentech|jobylon|varbi|myworkdayjobs|successfactors|humanchart|"
-                       r"recruitee|homerun|career\.|careers\.|jobs\.", re.I)
+                       r"recruitee|homerun|elvium|career\.|careers\.|jobs\.", re.I)
+
+
+def _ats_frames(html: str, page_url: str) -> list[str]:
+    """The addresses of the page's frames that come from a recruitment system: a job list shown in a frame."""
+    out = []
+    for src in re.findall(r'<iframe[^>]+?\bsrc="([^"]+)"', html, re.I):
+        url = urljoin(page_url, unescape(src).strip())  # SCU's frame address starts with a space (2026-12-01)
+        if _ATS_HOST.search(urlparse(url).hostname or ""):
+            out.append(url)
+    return out
 
 
 def _job_list_link(html: str, page_url: str) -> str | None:
@@ -178,8 +189,7 @@ def _job_list_link(html: str, page_url: str) -> str | None:
     ats = [l for l in said if _ATS_HOST.search(urlparse(l["url"]).hostname or "")]
     # A recruitment system's list shown in a frame (Steel Products' HumanChart, 2026-11-30): its own page, where its
     # job cards can be pressed (browser._card_links), which they can't inside the frame.
-    framed = [{"url": urljoin(page_url, src)} for src in re.findall(r'<iframe[^>]+?\bsrc="([^"]+)"', html, re.I)
-              if _ATS_HOST.search(urlparse(urljoin(page_url, src)).hostname or "")]
+    framed = [{"url": url} for url in _ats_frames(html, page_url)]
     pick = (ats or framed or said or [None])[0]
     return pick["url"] if pick and robots.allowed(pick["url"]) else None
 
@@ -577,6 +587,21 @@ def poll(source_id: int) -> dict:
                         if items:
                             db.update("sources", source_id, {"url": onward})
                             src = {**src, "url": onward}
+                    elif not onward:
+                        # The job list is shown in a frame from a recruitment system whose robots rules say no, so
+                        # the browser doesn't open it and the page finds nothing, every day (2026-12-01: Dinel's
+                        # hr-on, SCU's Elvium). Switched off like a page the rules forbid, saying why.
+                        shut = next((u for u in _ats_frames(html, final) if robots.check(u)), None)
+                        if shut:
+                            from . import access
+
+                            access.record(shut, "robots", robots.check(shut) or "")
+                            db.update("sources", source_id, {"enabled": 0, "last_status": "error", "last_error": (
+                                f"Its job list comes from {access.host_of(shut)}, whose robots rules don't let the app "
+                                "read it. Switched off, so it isn't tried again: look at the page yourself now and "
+                                "then.")})
+                            return {"skipped": "switched off: its job list comes from a site that doesn't let robots "
+                                               "read it"}
                 if src["kind"] == "career":
                     _employer_links(items, src["url"])
                     _places_from_cards(items, html)

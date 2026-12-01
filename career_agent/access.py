@@ -34,7 +34,8 @@ SEED = [
      "https://twodaydenmark.teamtailor.com/jobs"),
     ("linkedin.com", "login", "Job pages ask you to log in; links in alerts and on job boards are personal.",
      "https://www.linkedin.com/jobs/"),
-    ("jobs.siemens-energy.com", "blocked", "HTTP 403 to the app.", "https://jobs.siemens-energy.com/"),
+    # jobs.siemens-energy.com (HTTP 403, 2026-11-30) left the list on 2026-12-01: Siemens Energy and Siemens Gamesa
+    # are now Omterra, and the old address sends you on to jobs.omterra.com, whose robots rules allow its job lists.
     ("careers.vestas.com", "hidden", "The job search is built in the browser, its robots rules forbid the RSS feed, "
      "and job pages show only a menu even in a real browser.", "https://careers.vestas.com/"),
 ]
