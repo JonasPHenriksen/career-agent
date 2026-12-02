@@ -234,7 +234,7 @@
       <div class="field"><label for="fud">Suggest a follow-up after (days)</label><input id="fud" type="number" name="followup_days" value="{{ auto.followup_days }}" min="1"></div>
       <div class="field"><label for="gd">Count as “no response” after (days)</label><input id="gd" type="number" name="ghost_days" value="{{ auto.ghost_days }}" min="7"></div>
     </div>
-    <label class="check"><input type="checkbox" name="notifications" value="1" {{ 'checked' if auto.notifications }}> <span>Send notifications (drafts ready, daily summary): macOS notifications, or on a server the command in <code>CAREER_AGENT_NOTIFY_CMD</code></span></label>
+    <label class="check"><input type="checkbox" name="notifications" value="1" {{ 'checked' if auto.notifications }}> <span>Send notifications, all of them: drafts ready, the daily summary, reminders, job ads that are gone, Claude model changes. On a Mac they're macOS notifications, on a server the command in <code>CAREER_AGENT_NOTIFY_CMD</code>. Untick to pause them.</span></label>
     <div class="row" style="margin-top:.6rem"><button class="btn primary">Save</button></div>
   </form>
 </section>
