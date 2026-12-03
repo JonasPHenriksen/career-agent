@@ -585,6 +585,13 @@ _OPEN_APPLICATION = re.compile(r"uopfordret|unsolicited|spontan|open application
 MIN_AD_CHARS = 600  # below this it is a teaser from a results page (Jobnet's are 153): too little to read or score
 
 
+def is_open_application(job: dict) -> bool:
+    """An open application (uopfordret ansøgning) rather than an ad for one opening: an employer's "apply
+    unsolicited" post, or one drafted from Open applications. Told by the title; takes a job row, or an
+    application row with its job's title as job_title."""
+    return bool(_OPEN_APPLICATION.search(job.get("title") or job.get("job_title") or ""))
+
+
 def same_ad_text(a: str | None, b: str | None) -> bool:
     """Near-identical ad texts (word-shingle overlap). A short text must be nearly contained in the other."""
     sa, sb = _shingles(a), _shingles(b)

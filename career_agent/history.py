@@ -25,7 +25,7 @@ from . import config, db
 # log, the task queue and sync bookkeeping.
 TRACKED = ("settings", "documents", "facts", "companies", "sources", "jobs", "applications", "app_versions", "events",
            "watched_folders", "todos", "cv_bases", "fact_suggestions")
-UNTRACKED_SETTINGS = ("state",)  # bookkeeping the scheduler rewrites every minute
+UNTRACKED_SETTINGS = ("state", "views")  # bookkeeping the scheduler rewrites every minute; how lists are shown
 
 NOUNS = {"settings": ("setting", "settings"), "documents": ("document", "documents"), "facts": ("fact", "facts"),
          "companies": ("company", "companies"), "sources": ("job source", "job sources"), "jobs": ("job", "jobs"),

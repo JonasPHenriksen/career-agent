@@ -23,7 +23,6 @@ at −18, a job next to your targets at −13 and one outside them at −30.
 after it was posted, while an ad posted long ago without a date may be filled already or hire all year round."""
 from __future__ import annotations
 
-import re
 from datetime import date, timedelta
 
 from . import db, jobs, profile, settings
@@ -39,7 +38,6 @@ ROLLING_DAYS = 7  # "apply as soon as possible" counts as due this long after th
 SOONEST_DAYS = 2  # …but never sooner than this from today, so a deadline in the next day or two still comes first
 STALE_DAYS = 28  # posted longer ago than this without a date: it may be filled, or they hire all year round
 LONG_RUNNING_DAYS = 91  # up this long without a date: worth asking whether it's still open before writing
-_UNSOLICITED = re.compile(r"uopfordret|unsolicited|spontan|open application|åben ansøgning", re.I)
 
 
 def size_nudge() -> str:
@@ -137,7 +135,7 @@ def urgency(r: dict, today: date | None = None) -> dict:
         # "Ansøgningsfrist 30. november, samtaler løbende": the job may go before the date
         due = min(deadline, soon) if jobs.rolling_note(note) and age <= STALE_DAYS else deadline
         return {**out, "kind": "dated", "due": due}
-    if _UNSOLICITED.search(r.get("title") or r.get("job_title") or ""):
+    if jobs.is_open_application(r):
         return {**out, "kind": "open", "due": None}
     if age > STALE_DAYS:
         return {**out, "kind": "stale", "due": None}

@@ -61,6 +61,14 @@
   {% endif %}{% endfor %}
 </nav>
 
+{% if view == 'inbox' %}
+<form class="shows" method="post" action="/jobs/inbox-shows" role="group" aria-label="What the inbox shows">
+  <input type="hidden" name="sort" value="{{ sort }}">{% if q %}<input type="hidden" name="q" value="{{ q }}">{% endif %}
+  <span class="small text-2">Show</span>
+  {% for k, l in inbox_shows %}<button class="chip{{ ' on' if shows == k }}" name="shows" value="{{ k }}" aria-pressed="{{ 'true' if shows == k else 'false' }}" data-no-busy="1">{{ l }} <span class="count">{{ shows_counts[k] }}</span></button>{% endfor %}
+</form>
+{% endif %}
+
 <form class="row" method="get" action="/jobs" style="margin-bottom:.8rem">
   <input type="hidden" name="view" value="{{ view }}">
   <input type="search" name="q" value="{{ q }}" placeholder="Search title, company, place" style="max-width:280px">
@@ -109,7 +117,7 @@
   </div>
   {% endfor %}
   {% else %}
-  <p class="empty">{% if view == 'inbox' %}Your inbox is empty. Paste a job link above, or <a href="/settings#sources">watch a job search</a> to have jobs arrive automatically.{% else %}Nothing here.{% endif %}</p>
+  <p class="empty">{% if view == 'inbox' and shows != 'both' and shows_counts.both %}No {{ 'open applications' if shows == 'open' else 'job ads' }} in your inbox{{ ' match your search' if q }}. Choose <em>Both</em> above to see the rest.{% elif view == 'inbox' %}Your inbox is empty. Paste a job link above, or <a href="/settings#sources">watch a job search</a> to have jobs arrive automatically.{% else %}Nothing here.{% endif %}</p>
   {% endif %}
 </section>
 {% endblock %}
