@@ -340,7 +340,7 @@ def _workday_items(url: str, company: str) -> list[dict]:
     while offset < WORKDAY_MAX:
         body = {"appliedFacets": wd["facets"], "limit": WORKDAY_PAGE, "offset": offset, "searchText": wd["search"]}
         try:
-            data = fetch.post_json(wd["api"], body).json()
+            data = fetch.post_json(wd["api"], body, page=wd["site_url"]).json()
         except ValueError as e:
             raise fetch.FetchError("The Workday job list didn't come back as data.") from e
         posts = data.get("jobPostings") or []
@@ -551,6 +551,11 @@ def poll(source_id: int) -> dict:
             db.update("sources", source_id, {"enabled": 0, "last_status": "error",
                                              "last_error": f"{problem} Switched off, so it isn't tried again."[:1000]})
             return {"skipped": "switched off: the site doesn't let robots read it"}
+        from . import access
+
+        closed = access.closed(src["url"])
+        if closed:  # not knocked on again until the site's next look finds it open
+            return _wait_for_site(source_id, closed)
         resp, html, final, sig = None, "", src["url"], None
         if src["kind"] == "workday":
             is_feed, items = False, _workday_items(src["url"], src["name"])
@@ -655,8 +660,24 @@ def poll(source_id: int) -> dict:
                                          "jobs_found": (src["jobs_found"] or 0) + kept})
         return {"listings": listings, "new": len(fresh), "kept": kept}
     except (fetch.FetchError, llm.LLMError) as e:
+        from . import access
+
+        closed = access.closed(src["url"]) if isinstance(e, fetch.FetchError) else None
+        if closed:  # the site turned the app away just now (a bot wall): it waits like any closed site
+            return _wait_for_site(source_id, closed)
         db.update("sources", source_id, {"last_status": "error", "last_error": str(e)})
         raise
+
+
+def _wait_for_site(source_id: int, row: dict) -> dict:
+    """A source whose site is on the list of sites the app can't read waits, without knocking, until the site's
+    next look (access.py; a week for a bot wall) takes it off the list, then it's read as usual again. It isn't a
+    source that fails; if it waits long enough to go quiet, Data checks says so."""
+    from . import access
+
+    db.update("sources", source_id, {"last_status": f"waiting: {access.why(row)}; looked at again "
+                                                    f"{(row.get('recheck_at') or '')[:10]}", "last_error": None})
+    return {"skipped": f"waiting: {access.why(row)}"}
 
 
 def rescreen(job_ids: list[int] | None = None) -> dict:

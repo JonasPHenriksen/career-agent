@@ -111,9 +111,12 @@ def test_the_source_checks_find_sources_that_broke_without_a_word(fake):
     _source("Switched off", status="error", error="Robots not allowed.", enabled=0)
     _source("Empty", kind="page", status="0 listings, 0 new, 0 kept for review")
     _source("Yours to run", kind="collect", status="0 listings, 0 new, 0 kept for review")
-    quiet = _source("Quiet")
+    quiet = _source("Quiet", kind="page")
     old = (datetime.now() - timedelta(days=health.QUIET_DAYS + 2)).isoformat(timespec="seconds")
     db.update("jobs", _job("Old find", "Horsens", 60), {"source_id": quiet, "created_at": old})
+    # An employer's feed that still lists its openings works: it just has nothing new (Epona, 2026-12-03)
+    listing = _source("Still listing", status="2 listings, 0 new, 0 kept for review")
+    db.update("jobs", _job("Feed's old find", "Vejle", 60), {"source_id": listing, "created_at": old})
     blind = _source("Blind")
     for i in range(health.FIELDS_MIN):
         db.update("jobs", _job(f"Blind {i}", "" if i else "Horsens", 60), {"source_id": blind})
@@ -156,6 +159,18 @@ def test_a_whole_region_is_vague_not_a_town_missing_from_the_list(fake):
     assert places.only_wide("Midtjylland") and places.only_wide("Fyn, Sydjylland") and not places.only_wide("Vojens")
     assert _found("unmeasured") == [town], "a whole region is the ad being vague; a town is the list missing it"
     assert region
+
+
+def test_the_towns_data_checks_found_missing_are_measured(fake):
+    from career_agent import places
+
+    vildbjerg = places.reach("Vildbjerg", "Horsens", 50)
+    assert vildbjerg["town"] == "Vildbjerg" and 70 <= vildbjerg["km"] <= 85 and vildbjerg["inside"] is False
+    for written in ("Nykøbing Sjælland", "Nykøbing Sj.", "4500 Nykøbing Sj", "Nykoebing Sjaelland"):
+        r = places.reach(written, "Horsens", 50)
+        assert r["town"] == "Nykøbing Sjælland" and r["km"] > 120, written
+    for other in ("Nykøbing Mors", "Nykøbing Falster"):
+        assert places.reach(other, "Horsens")["town"] == other, "the other Nykøbings stay themselves"
 
 
 def test_a_weekly_finding_settled_since_no_longer_counts_as_a_hole(fake):

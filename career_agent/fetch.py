@@ -132,20 +132,38 @@ def get(url: str, timeout: float = 25, skip_closed: bool = True, obey_robots: bo
     return r
 
 
-def post_json(url: str, payload: dict, timeout: float = 25) -> httpx2.Response:
-    """POST a JSON body and get JSON back: the job lists behind career sites like Workday's."""
+def post_json(url: str, payload: dict, timeout: float = 25, page: str | None = None) -> httpx2.Response:
+    """POST a JSON body and get JSON back: the job lists behind career sites like Workday's. A "slow down" (429) is
+    obeyed as in get(), then tried again later. A site that turns the app away goes on the list of sites the app
+    can't read (access.py), under `page`: the address a person opens for this list, which is where it looks again.
+    2026-12-03: LEGO's Workday answered 429 with a Cloudflare "Security Check" page, to a real browser too, after
+    two weeks of fine runs: a bot wall, not a request to slow down, since the app asks for data and got a page."""
     if urlparse(url).scheme not in ("http", "https"):
         raise FetchError("Only http(s) links can be fetched.")
     headers = {**HEADERS, "Accept": "application/json", "Content-Type": "application/json"}
-    _pace(url)
-    try:
-        r = httpx2.post(url, json=payload, headers=headers, follow_redirects=True, timeout=timeout)
-    except httpx2.TimeoutException as e:
-        raise FetchError("The site took too long to answer.", connection=True) from e
-    except httpx2.TransportError as e:
-        raise FetchError(f"Couldn't load the job list ({e.__class__.__name__}).", connection=True) from e
-    except httpx2.HTTPError as e:
-        raise FetchError(f"Couldn't load the job list ({e.__class__.__name__}).") from e
+    for wait in (*SLOW_DOWN_WAITS, None):
+        _pace(url)
+        try:
+            r = httpx2.post(url, json=payload, headers=headers, follow_redirects=True, timeout=timeout)
+        except httpx2.TimeoutException as e:
+            raise FetchError("The site took too long to answer.", connection=True) from e
+        except httpx2.TransportError as e:
+            raise FetchError(f"Couldn't load the job list ({e.__class__.__name__}).", connection=True) from e
+        except httpx2.HTTPError as e:
+            raise FetchError(f"Couldn't load the job list ({e.__class__.__name__}).") from e
+        if r.status_code != 429 or wait is None:
+            break
+        time.sleep(_retry_after(r, wait))
+    page_shown = "html" in ((getattr(r, "headers", None) or {}).get("content-type") or "").lower()
+    if r.status_code in (401, 403, 999) or (r.status_code == 429 and page_shown):
+        from . import access
+
+        access.record(page or url, "blocked", f"HTTP {r.status_code} and a page instead of the job list "
+                      "(a security check).")
+        raise FetchError(f"The site turned the app away (HTTP {r.status_code}, a security check instead of its job "
+                         "list). It's on the list of sites the app can't read, and is looked at again in a week.")
+    if r.status_code == 429:
+        raise FetchError("The site asked robots to slow down (HTTP 429). It will be tried again later.", later=True)
     if r.status_code >= 400:
         raise FetchError(f"The site answered HTTP {r.status_code} for its job list.")
     return r

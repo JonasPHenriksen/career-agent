@@ -200,6 +200,14 @@ REVIEW_DETAIL = (
 _LISTINGS = re.compile(r"^(\d+) listings")
 
 
+def _still_listing(s: dict) -> bool:
+    """A feed or job-list API whose last run still listed jobs is working: quiet then only means nothing new was
+    posted (2026-12-03: Epona's feed listed the same two openings as its own career page, three weeks on). A page
+    can look the same while its reading misses the jobs, so pages stay in the quiet check."""
+    m = _LISTINGS.match(s["last_status"] or "")
+    return s["kind"] in ("rss", "workday") and bool(m) and int(m.group(1)) > 0
+
+
 def _source_item(s: dict, detail: str) -> dict:
     return {"id": s["id"], "title": s["name"], "company": s["kind"], "detail": detail, "href": "/settings#sources"}
 
@@ -227,7 +235,8 @@ def source_checks() -> list[dict]:
         {"key": "source_quiet", "label": "A source gone quiet", "why": f"It found jobs before, but none in "
          f"{QUIET_DAYS} days. It may be broken, or just not worth keeping.",
          "items": [_source_item(s, f"last job {s['last_job'][:10]}") for s in srcs
-                   if s["last_job"] and s["last_job"] < quiet_since and s["last_status"] != "error"]},
+                   if s["last_job"] and s["last_job"] < quiet_since and s["last_status"] != "error"
+                   and not _still_listing(s)]},
         {"key": "source_fields", "label": "New jobs arrive without a place or employer", "why": "More than half of "
          f"this source's jobs from the last {FIELDS_DAYS} days lack one: the part that reads it likely broke.",
          "items": [_source_item(s, f"{empty[s['id']][1]} of {empty[s['id']][0]}") for s in srcs

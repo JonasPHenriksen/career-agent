@@ -30,7 +30,7 @@ def _workday_site(monkeypatch, n_jobs: int):
     """A Workday list of n_jobs that, like the real one, says how many there are in its first answer only."""
     calls = []
 
-    def post_json(url, payload, timeout=25):
+    def post_json(url, payload, timeout=25, page=None):
         calls.append(payload)
         off = payload["offset"]
         posts = [{"title": f"Engineer {i}", "externalPath": f"/job/Billund/Engineer-{i}_{i:04d}",
@@ -142,6 +142,54 @@ def test_one_site_is_asked_at_its_own_pace_and_a_slow_down_is_obeyed(monkeypatch
     with pytest.raises(fetch.FetchError, match="blocked") as caught:
         fetch.get("https://jobs.example.com/c")
     assert not tasks.is_transient(caught.value)
+
+
+def test_a_job_list_asked_for_by_post_obeys_a_slow_down_and_is_tried_again_later(monkeypatch):
+    # LEGO's Workday answered 429 once (2026-12-03) and the run failed outright, as a "source that fails"
+    from career_agent import tasks
+
+    naps: list[float] = []
+    answers = [_Status(429, {"retry-after": "4"}), _Status(200)]
+    monkeypatch.setattr(fetch.time, "sleep", naps.append)
+    monkeypatch.setattr(fetch.httpx2, "post", lambda *a, **k: answers.pop(0))
+    fetch._next_free.clear()
+    assert fetch.post_json("https://lego.wd103.myworkdayjobs.com/wday/cxs/lego/X/jobs", {}).status_code == 200
+    assert 4.0 in naps, "waits as long as the site says"
+
+    monkeypatch.setattr(fetch.httpx2, "post", lambda *a, **k: _Status(429))
+    with pytest.raises(fetch.FetchError, match="slow down") as caught:
+        fetch.post_json("https://lego.wd103.myworkdayjobs.com/wday/cxs/lego/X/jobs", {})
+    assert caught.value.later and tasks.is_transient(caught.value), "the task tries again in a few minutes"
+    monkeypatch.setattr(fetch.httpx2, "post", lambda *a, **k: _Status(500))
+    with pytest.raises(fetch.FetchError, match="HTTP 500 for its job list"):
+        fetch.post_json("https://lego.wd103.myworkdayjobs.com/wday/cxs/lego/X/jobs", {})
+
+
+def test_a_workday_list_behind_a_bot_wall_waits_for_the_site_instead_of_failing(fake, monkeypatch):
+    # 2026-12-03: LEGO's Workday answered 429 with Cloudflare's "Security Check" page, to a real browser too
+    from career_agent import access, health
+
+    wall = _Status(429, {"content-type": "text/html; charset=UTF-8"})
+    posts: list[str] = []
+    monkeypatch.setattr(fetch.time, "sleep", lambda s: None)
+    monkeypatch.setattr(fetch.httpx2, "post", lambda url, **k: posts.append(url) or wall)
+    monkeypatch.setattr(robots, "rules_for", lambda url: robots.parse("User-agent: *\nAllow: /"))
+    fetch._next_free.clear()
+    sid = sources.add("LEGO", LEGO)
+    result = sources.poll(sid)
+    assert result["skipped"].startswith("waiting") and len(posts) == 3, "asked, waited twice, then saw the wall"
+    row = access.closed(LEGO)
+    assert row["reason"] == "blocked" and row["sample_url"] == "https://lego.wd103.myworkdayjobs.com/LEGO_External", \
+        "looked at again where a person would open it, not the address only a POST answers"
+    src = db.q1("SELECT * FROM sources WHERE id = ?", (sid,))
+    assert src["last_status"].startswith("waiting: lego.wd103.myworkdayjobs.com refuses automated visitors")
+    assert not [i for c in health.source_checks() if c["key"] == "source_error" for i in c["items"]]
+
+    posts.clear()
+    assert sources.poll(sid)["skipped"].startswith("waiting") and posts == [], "no knocking while it's on the list"
+    db.ex("DELETE FROM site_access")  # the week's look found it open
+    _workday_site(monkeypatch, 2)
+    assert sources.poll(sid)["listings"] == 2, "then it's read as usual again"
 
 
 def test_a_source_its_site_forbids_is_switched_off_once(monkeypatch):

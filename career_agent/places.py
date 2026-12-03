@@ -196,6 +196,9 @@ _TOWNS: list[tuple[str, str, float, float, tuple[int, ...], tuple[str, ...]]] = 
     ("Nærum", "Z", 55.817, 12.537, (2850,), ()),
     ("Aarup", "F", 55.380, 9.989, (5560,), ()),
     ("Faxe", "Z", 55.255, 12.119, (4640,), ()),
+    # Found by Data checks on 2026-12-03
+    ("Vildbjerg", "J", 56.200, 8.767, (7480,), ()),  # BLÜCHER, by Herning
+    ("Nykøbing Sjælland", "Z", 55.925, 11.671, (4500,), ("nykøbing sj", "nykøbing sj.")),  # not Mors or Falster
 ]
 
 # Names that belong to more than one town: measured only when a postal code says which (2026-11-28: "Paarup" was
