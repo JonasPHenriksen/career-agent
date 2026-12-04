@@ -51,7 +51,7 @@
           </div>
           {% endif %}
         </div>
-        <div class="row" style="flex:none">
+        <div class="row" style="flex:0 1 auto">
           {% if e.id in busy %}<span class="pill accent">judging…</span>
           {% else %}<form method="post" action="/open/{{ e.id }}/fit?km={{ km }}" class="inline"><button class="btn small" data-busy="Starting…">{{ 'Judge again' if e.fit else 'How well could I fit?' }}</button></form>{% endif %}
           {% if e.target.job_id %}<a class="btn small" href="/jobs/{{ e.target.job_id }}">Open application ↗</a>

@@ -208,5 +208,13 @@
     sel.dataset.kind = kind;
   }
 
-  document.addEventListener("DOMContentLoaded", () => init(document));
+  // On a phone the menu is one row that scrolls sideways: bring the page you're on into view
+  function showActiveNav() {
+    const nav = document.querySelector(".nav"), here = nav && nav.querySelector("a.active");
+    if (here && nav.scrollWidth > nav.clientWidth) {
+      nav.scrollLeft = here.offsetLeft - nav.offsetLeft - (nav.clientWidth - here.offsetWidth) / 2;
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", () => { init(document); showActiveNav(); });
 })();
