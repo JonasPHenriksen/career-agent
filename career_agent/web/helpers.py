@@ -102,8 +102,13 @@ def md(text: str | None) -> Markup:
     if not text:
         return Markup("")
     safe = html.escape(text, quote=False)
+    # A list straight under a line of text ("**Question?**" then "- point") needs a blank line before it, or the
+    # bullets show as "- " in the text: models rarely leave one.
+    safe = re.sub(r"(?m)^((?![ \t]|[-*+][ \t]|\d+\.[ \t]).+)\n(?=[ \t]*(?:[-*+]|\d+\.)[ \t])", r"\1\n\n", safe)
     out = mdlib.markdown(safe, extensions=["sane_lists", "nl2br"])
-    out = re.sub(r"\[#(\d+)\]", r'<a class="fact-ref" href="/profile?tab=facts#fact-\1">#\1</a>', out)
+    out = re.sub(r"\[(#\d+(?:\s*,\s*#?\d+)*)\]",  # [#12] and [#12, #40]
+                 lambda m: " ".join(f'<a class="fact-ref" href="/profile?tab=facts#fact-{n}">#{n}</a>'
+                                    for n in re.findall(r"\d+", m.group(1))), out)
     return Markup(out)
 
 

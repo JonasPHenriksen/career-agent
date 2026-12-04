@@ -528,12 +528,49 @@
 </div>
 
 {% elif tab == 'interview' %}
+{% if not a.interview_prep %}
 <section class="card">
   <div class="card-head"><h2>Interview preparation</h2>
-    <form method="post" action="/applications/{{ a.id }}/prep" class="inline row">{{ made_by(made.prep, 'Prepared') }}{{ model_picker() }}<button class="btn {{ '' if a.interview_prep else 'primary' }}" data-busy="Preparing…">{{ 'Prepare again' if a.interview_prep else 'Prepare me' }}</button></form></div>
-  {% if a.interview_prep %}<div class="prose">{{ a.interview_prep|md }}</div>
-  {% else %}<p class="text-2">Likely questions with answers built from your real experience, the gaps they may probe, every claim you made in the application, and good questions to ask them.</p>{% endif %}
+    <form method="post" action="/applications/{{ a.id }}/prep" class="inline row">{{ model_picker() }}<button class="btn primary" data-busy="Preparing…">Prepare me</button></form></div>
+  <p class="text-2">A short cheat sheet: what they're about, the questions most likely to come up with the point to make in each, and good questions to ask them.</p>
 </section>
+{% else %}
+<div class="split">
+<section class="card">
+  <div class="card-head"><h2>Interview preparation</h2>{{ made_by(made.prep, 'Prepared') }}</div>
+  {% if prep_before %}
+  <div class="row small" style="margin:0 0 .8rem">
+    {% if prep_before.reverted %}<span class="pill">Earlier notes</span> You went back to the notes before {{ 'your change' if prep_before.asked else 'preparing again' }}.
+    {% else %}<span class="pill accent">Changed</span> {% if prep_before.asked %}As you asked: <q>{{ prep_before.asked|truncate(160) }}</q>{% else %}Prepared again{% endif %}, {{ prep_before.at|local_dt }}.{% endif %}
+    <form method="post" action="/applications/{{ a.id }}/prep-swap" class="inline"><button class="btn small ghost">{{ 'Use the changed notes' if prep_before.reverted else 'Back to the previous notes' }}</button></form>
+  </div>
+  {% endif %}
+  <div class="prose">{{ a.interview_prep|md }}</div>
+</section>
+<div class="stack">
+  <section class="card">
+    <h2>Ask for changes</h2>
+    <form method="post" action="/applications/{{ a.id }}/prep">
+      <input type="hidden" name="revise" value="1">
+      <div class="chips">
+        {% for c in ['Make it shorter', 'More about the company', 'Tougher questions', 'Answers in Danish'] %}
+        <button type="button" class="chip" data-fill="#prepinstr" data-text="{{ c }}.">{{ c }}</button>
+        {% endfor %}
+      </div>
+      <textarea id="prepinstr" name="instructions" rows="4" placeholder="e.g. Drop the pitch, and add how to answer if they ask about salary." aria-label="What to change"></textarea>
+      <div class="row end" style="margin-top:.5rem">{{ model_picker() }}<button class="btn" data-busy="Changing…">Change the notes</button></div>
+    </form>
+  </section>
+  <section class="card">
+    <h2>Start over</h2>
+    <form method="post" action="/applications/{{ a.id }}/prep">
+      <div class="row end">{{ model_picker() }}<button class="btn small" data-busy="Preparing…">Prepare again</button></div>
+    </form>
+    <p class="small text-2">Fresh notes from scratch. You can go back to the current ones afterwards.</p>
+  </section>
+</div>
+</div>
+{% endif %}
 
 {% elif tab == 'history' %}
 <section class="card">

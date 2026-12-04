@@ -432,6 +432,10 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE open_targets ADD COLUMN added TEXT;
     """,
+    # 21: the interview notes before the last change (writer.interview_prep), so you can go back to them
+    """
+    ALTER TABLE applications ADD COLUMN prep_before TEXT;
+    """,
 ]
 
 

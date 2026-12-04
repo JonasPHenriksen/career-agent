@@ -1141,24 +1141,45 @@ def _verify_against_documents(claims: list[dict], tier: str) -> None:
         c["note"] = (v["note"] or "").strip() + found
 
 
-PREP_TASK = """Prepare the candidate for an interview for this job. The application they sent is included. Write in English, in Markdown, using these sections:
+# Short on purpose (2026-12-04): the first version ran to 3,300 words for a short phone call, most of it retelling
+# experience the candidate knows well. The words go where they're less prepared: the employer and the questions.
+PREP_TASK = """Prepare the candidate for an interview for this job. The application they sent is included.
 
-## Your 60-second pitch
-(in {language_name}, in the candidate's voice)
-## What they're really looking for
-## Likely questions and how to answer them
-(10-12 questions: role-specific, behavioural, motivation, and questions probing the gaps. For each, an answer outline built on real experience from the database, STAR-style where it fits, citing [#id].)
-## Gaps to prepare for
-(honest ways to handle each gap)
-## Claims from your application to be ready to back up
-## Good questions to ask them
-## Practical notes
-(salary expectations and logistics, only from known information)
+Most interviews are short, so write a cheat sheet they can read in five minutes and glance at during the call: short, precise, only what matters most. The candidate knows their own experience well, so never retell it: name the example to use in a few words. Spend the words where they're less prepared: the employer, and the questions they're likely to face.
 
-Never invent experience. If a good answer needs something the database doesn't have, say what the candidate should think about instead."""
+Write in English, in plain Markdown (headings, bullets, bold; no tables, quotes or horizontal rules), with these sections and nothing else (no title, no introduction, no closing summary):
+
+## The interview
+(1-3 lines: who, when, how, and what kind of interview it probably is, from what has happened so far and the ad. Include anything they mustn't miss, such as a number to text first. Leave out what isn't known.)
+## About them
+(4-6 bullets: what the company does and where it stands, what this role is really for, and what they'll care most about in the interview. Only from the ad, the company notes and what has happened so far; never invent facts about the company. If something important isn't known, say what to look up before the interview, at most two things.)
+## Your pitch
+(in {language_name}, in the candidate's voice, about 30 seconds: 60-80 words)
+## Questions to expect
+(the 6-8 questions most likely to come up and most important to get right, hardest first: the gaps they'll probe, why this company and why now, and the core of the role. For each: the question in bold, then 1-3 short bullets with the point to make and which example to use, by name and [#id]. No STAR write-ups. Put the words into what makes the answer land with this employer and into honest handling of the gaps.)
+## Questions to ask them
+(3-5, specific to this employer and role, best first)
+## Don't get caught out
+(at most 4 bullets: claims in the application they're most likely to probe, and what the candidate mustn't overstate)
+
+Keep the whole thing under about 600 words. Never invent experience. If a good answer needs something the database doesn't have, say in a few words what the candidate should think about instead."""
+
+PREP_REVISE = """YOUR CURRENT NOTES:
+<notes>
+{notes}
+</notes>
+
+The candidate asks for these changes:
+<request>
+{request}
+</request>
+
+Rewrite the notes with these changes and return the whole notes. Keep what they didn't ask to change. Their request wins over the sections and length above, but never over the truth: never invent experience or facts about the company."""
 
 
-def interview_prep(app_id: int) -> dict:
+def interview_prep(app_id: int, instructions: str | None = None) -> dict:
+    """Interview notes for an application, or, with `instructions`, the current notes changed as you asked. The
+    notes they replace are kept, so you can go back to them (prep_before)."""
     app = tracker.app_with_job(app_id)
     job = jobs.get(app["job_id"])
     language = app["language"] or choose_language(job)
@@ -1169,13 +1190,36 @@ def interview_prep(app_id: int) -> dict:
               f"\n\nCAREER DATABASE (cite [#id]):\n{profile.facts_digest(lim['facts_chars_writing'], query=query)}")
     timeline = "\n".join(f"- {e['occurred_at'][:10]}: {tracker.EVENT_LABELS.get(e['type'], e['type'])}. {e['summary'] or ''}"
                          for e in tracker.timeline(app_id))
+    company = db.q1("SELECT description, notes FROM companies WHERE id = ?", (job["company_id"],)) if job.get("company_id") else None
+    company_notes = "\n".join(x for x in (company or {}).values() if x)
+    current = (app.get("interview_prep") or "").strip()
+    instructions = (instructions or "").strip()
     user = (PREP_TASK.format(language_name=LANG_NAMES.get(language, language))
+            + f"\n\nToday's date: {date.today().isoformat()}"
             + f"\n\nAPPLICATION SENT:\n<letter>\n{app['letter'] or ''}\n</letter>\n<cv>\n{app['cv'] or ''}\n</cv>"
             + (f"\n\nWHAT HAS HAPPENED SO FAR:\n{timeline}" if timeline else "")
-            + f"\n\nJOB:\n{jobs.job_block(job, lim['job_chars'])}")
+            + (f"\n\nWHAT THE CANDIDATE KNOWS ABOUT THE COMPANY:\n{company_notes}" if company_notes else "")
+            + (f"\n\nCANDIDATE'S NOTES ON THIS JOB:\n{job['notes']}" if job.get("notes") else "")
+            + f"\n\nJOB:\n{jobs.job_block(job, lim['job_chars'])}"
+            + (f"\n\n{PREP_REVISE.format(notes=current, request=instructions)}" if instructions and current else ""))
     r = llm.run("writing", "interview_prep", system, user, max_tokens=16000)
-    db.update("applications", app_id, {"interview_prep": r.text.strip(), "updated_at": db.now()})
+    patch = {"interview_prep": r.text.strip(), "updated_at": db.now()}
+    if current:
+        patch["prep_before"] = db.jdump({"text": current, "asked": instructions or None, "at": db.now()})
+    db.update("applications", app_id, patch)
     return {"chars": len(r.text)}
+
+
+def prep_swap(app_id: int) -> dict | None:
+    """Back to the notes before the last change, or forward again: the two swap places."""
+    app = db.q1("SELECT interview_prep, prep_before FROM applications WHERE id = ?", (app_id,))
+    before = db.jload((app or {}).get("prep_before"), None)
+    if not before or not before.get("text"):
+        return None
+    flipped = {**before, "text": app["interview_prep"] or "", "reverted": not before.get("reverted")}
+    db.update("applications", app_id, {"interview_prep": before["text"], "prep_before": db.jdump(flipped),
+                                       "updated_at": db.now()})
+    return flipped
 
 
 def followup(app_id: int) -> dict:

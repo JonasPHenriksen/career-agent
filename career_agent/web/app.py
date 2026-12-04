@@ -718,7 +718,7 @@ def application(request: Request, app_id: int, tab: str = ""):
         except Exception as e:  # noqa: BLE001 - a CV that can't be typeset still has to be editable
             cv_error = str(e)[:300]
     return render(request, "application.html", a=a, job=job, tab=tab, tabs=APP_TABS, claims=claims, facts=facts, made=made,
-                  rev=compare.revision(a),
+                  rev=compare.revision(a), prep_before=db.jload(a.get("prep_before"), None),
                   cv_data=cv_data, cv_json=json.dumps(cv_data, ensure_ascii=False, indent=2) if cv_data else "",
                   cv_pages=cv_pages, cv_error=cv_error, cv_base=cvdata.base_for(a["language"]), look=look, design_primary=cvrender.design()["primary"],
                   v=db.jload(a["voice"], {}) or {}, read=voice.read_notes(a), notes=db.jload(a["writer_notes"], []) or [],
@@ -1133,8 +1133,23 @@ def application_event_delete(request: Request, app_id: int, event_id: int):
 @app.post("/applications/{app_id}/prep")
 async def application_prep(request: Request, app_id: int):
     f = await form(request)
-    tasks.enqueue("interview_prep", {"application_id": app_id, **chosen_model(f)}, ref=f"app:{app_id}")
-    return go(f"/applications/{app_id}?tab=interview", msg=with_model_msg(f, "Preparing your interview notes") + "…")
+    instructions = (f.get("instructions") or "").strip()
+    if f.get("revise") and not instructions:
+        return go(f"/applications/{app_id}?tab=interview", err="Write what you'd like changed.")
+    tasks.enqueue("interview_prep", {"application_id": app_id, **({"instructions": instructions} if instructions else {}),
+                                     **chosen_model(f)}, ref=f"app:{app_id}")
+    text = "Changing your interview notes" if instructions else "Preparing your interview notes"
+    return go(f"/applications/{app_id}?tab=interview", msg=with_model_msg(f, text) + "…")
+
+
+@app.post("/applications/{app_id}/prep-swap")
+def application_prep_swap(app_id: int):
+    need(db.q1("SELECT id FROM applications WHERE id = ?", (app_id,)))
+    swapped = writer.prep_swap(app_id)
+    if not swapped:
+        return go(f"/applications/{app_id}?tab=interview", err="There are no earlier notes to go back to.")
+    msg = "Back to the notes before the change." if swapped["reverted"] else "The changed notes are back."
+    return go(f"/applications/{app_id}?tab=interview", msg=msg)
 
 
 @app.post("/applications/{app_id}/followup")

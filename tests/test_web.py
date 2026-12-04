@@ -60,6 +60,43 @@ def test_forms_and_exports(fake):
     assert r.status_code == 200 and r.content[:2] == b"PK"
 
 
+def test_interview_notes_can_be_changed_and_changed_back(fake):
+    from career_agent import tasks
+
+    _, _, app_id = _seed()
+    c = TestClient(app)
+    writer.interview_prep(app_id)
+    first = db.q1("SELECT interview_prep FROM applications WHERE id = ?", (app_id,))["interview_prep"]
+    assert "Ask for changes" in c.get(f"/applications/{app_id}?tab=interview").text
+
+    r = c.post(f"/applications/{app_id}/prep", data={"revise": "1", "instructions": ""}, follow_redirects=False)
+    assert r.status_code == 303 and not db.q1("SELECT 1 FROM tasks WHERE kind = 'interview_prep'"), "nothing asked, nothing queued"
+    r = c.post(f"/applications/{app_id}/prep", data={"revise": "1", "instructions": "Drop the pitch."}, follow_redirects=False)
+    assert r.status_code == 303
+    fake.calls.clear()
+    tasks.run_task(db.q1("SELECT * FROM tasks WHERE kind = 'interview_prep' AND status = 'queued'"))
+    user = fake.calls[-1][1]
+    assert "Drop the pitch." in user and first in user, "the model sees your request and the notes it changes"
+
+    db.update("applications", app_id, {"interview_prep": "Changed notes."})  # what the change made
+    page = c.get(f"/applications/{app_id}?tab=interview").text
+    assert "Drop the pitch." in page and "Back to the previous notes" in page
+    c.post(f"/applications/{app_id}/prep-swap")
+    assert db.q1("SELECT interview_prep FROM applications WHERE id = ?", (app_id,))["interview_prep"] == first
+    assert "Use the changed notes" in c.get(f"/applications/{app_id}?tab=interview").text
+    c.post(f"/applications/{app_id}/prep-swap")
+    assert db.q1("SELECT interview_prep FROM applications WHERE id = ?", (app_id,))["interview_prep"] == "Changed notes."
+
+
+def test_model_markdown_shows_lists_under_a_line_and_every_citation():
+    from career_agent.web.helpers import md
+
+    out = str(md("**Why us?**\n- Point one [#27, #57]\n- Point two [#3]\n\n1. First\n2. Second"))
+    assert "<li>Point one" in out and "- Point" not in out, "bullets straight under a bold line are a list"
+    assert out.count('class="fact-ref"') == 3 and "#fact-57" in out
+    assert out.count("<li>") == 4 and "<script>" not in str(md("<script>x</script>"))
+
+
 def test_security_guards(fake):
     c = TestClient(app)
     assert c.get("/", headers={"host": "evil.example.com"}).status_code == 403
