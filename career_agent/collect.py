@@ -76,13 +76,17 @@ def _class_starts(prefix: str):
     return lambda value: bool(value) and value.startswith(prefix)
 
 
+_HEADING = re.compile(r"^h[1-6]$")
+
+
 def _jobnet(soup: BeautifulSoup, page_url: str) -> list[dict]:
     """Jobnet's find-job: cards whose class names start with jobadcard_ (the endings change with each release).
-    Most ads live on the employer's site or on LinkedIn; the card links straight there."""
+    Most ads live on the employer's site or on LinkedIn; the card links straight there. The title's heading level
+    changes too (h4 until 2026-12, then <h2 class="h4">), so any heading counts, or else the title box's text."""
     items = []
     for card in soup.find_all(class_=_class_starts("jobadcard_job-ad-card__")):
         link = card.find("a", id=re.compile(r"^job-.+-headline$"), href=True) or card.find("a", href=True)
-        title = _txt(card.find(["h3", "h4"]))
+        title = _txt(card.find(_HEADING) or card.find(class_=_class_starts("jobadcard_job-title-container__")))
         if not link or not title:
             continue
         posted = deadline = ""

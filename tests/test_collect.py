@@ -58,13 +58,14 @@ ITJOBBANK_PAGE = """
 </body></html>
 """
 
-# Jobnet's find-job page: cards with hashed class endings that link straight to the employer or to LinkedIn.
+# Jobnet's find-job page: cards with hashed class endings that link straight to the employer or to LinkedIn. The
+# first card is the layout since 2026-12 (title in <h2 class="h4">), the second the older one (<h4>).
 JOBNET_PAGE = """
 <html><body><main>
 <div class="card-content"><div class="jobadcard_job-ad-card__n1mp5"><div class="jobadcard_job-content__Xcuzx">
   <div class="jobadcard_job-header__82pXY"><div class="jobadcard_job-title__K1pM_">
     <a class="jobadcard_link-block__W_Re7" id="job-11111111-aaaa-headline" href="https://dk.linkedin.com/jobs/view/it-supporter-at-fjordtek-123?refId=abc&amp;trackingId=def">
-      <div class="jobadcard_job-title-container__IhOBl"><h4 class="h4">IT-supporter</h4></div>
+      <div class="jobadcard_job-title-container__IhOBl"><h2 class="h4">IT-supporter</h2></div>
       <p class="jobadcard_sub-header__2bpJR">Fjordtek ApS</p></a></div></div>
   <div><p class="jobadcard_description-paragraph__VTOnj">Du hjælper kollegerne med deres pc'er.</p></div>
   <div><div class="jobadcard_job-info-list__aA30l">
@@ -118,6 +119,14 @@ def test_jobnet_cards_are_read_by_their_layout():
     assert items[0]["text"] == "Du hjælper kollegerne med deres pc'er."
     assert items[0]["url"].startswith("https://dk.linkedin.com/jobs/view/it-supporter-at-fjordtek-123")
     assert items[1]["posted_at"] == "" and items[1]["deadline"] == ""
+
+
+def test_a_jobnet_card_without_a_heading_takes_its_title_box():
+    page = """<html><body><div class="jobadcard_job-ad-card__Q9x2a">
+      <a class="jobadcard_link-block__W_Re7" id="job-33333333-cccc-headline" href="https://jobs.example/job/7">
+        <div class="jobadcard_job-title-container__Zz81k"><span>PLC-programmør</span></div></a></div></body></html>"""
+    items = collect.extract(page, "https://jobnet.dk/find-job")
+    assert [(it["title"], it["url"]) for it in items] == [("PLC-programmør", "https://jobs.example/job/7")]
 
 
 def test_a_site_without_a_layout_is_not_guessed_at():
