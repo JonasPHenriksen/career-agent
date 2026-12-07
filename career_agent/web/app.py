@@ -732,8 +732,7 @@ def application(request: Request, app_id: int, tab: str = ""):
                   event_labels=tracker.EVENT_LABELS, status_labels=tracker.STATUS_LABELS,
                   badge=companies.badge(a["company_id"]), task_labels=tasks.TASK_LABELS, today=date.today().isoformat(),
                   apply_mail=emails.application(a) if tab == "send" else None,
-                  attached=attachments.for_letter(a["language"]) if tab == "send" else [],
-                  n_attachments=len(attachments.items()) if tab == "send" else 0,
+                  attached=attachments.items() if tab == "send" else [],
                   followup_mail=emails.followup(a) if a["applied_at"] else None, followup_due=tracker.followup_due(a))
 
 
@@ -930,13 +929,6 @@ def application_export(request: Request, app_id: int, name: str):
         body = json.dumps(cvdata.to_json_resume(data), ensure_ascii=False, indent=2)
         filename = exporter.filename("cv", "json", a.get("company_name"), a.get("language"))
         return Response(body, media_type="application/json",
-                        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"})
-    if (kind, fmt) == ("attachments", "pdf"):  # diplomas and references for this letter's language, in one PDF
-        try:
-            data, filename = attachments.for_application(a)
-        except attachments.AttachmentError as e:
-            return go(f"/applications/{app_id}?tab=send", err=f"No attachments PDF: {e}")
-        return Response(data, media_type="application/pdf",
                         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"})
     if kind not in ("letter", "cv") or fmt not in ("pdf", "docx"):
         raise HTTPException(404)
@@ -1341,8 +1333,7 @@ def profile_page(request: Request, tab: str = "about"):
                   style_error=tasks.last_error("style"), outcome_labels=profile.OUTCOME_LABELS,
                   search=retrieval.status() if tab == "documents" else None,
                   agent=knowledge.status() if tab == "documents" else None,
-                  attachments=attachments.items() if tab == "documents" else [],
-                  attachment_languages=attachments.LANGUAGES)
+                  attachments=attachments.items() if tab == "documents" else [])
 
 
 @app.get("/profile/progress")
@@ -1437,7 +1428,7 @@ def attachment_file(request: Request, att_id: int):
 async def attachment_edit(request: Request, att_id: int):
     need(attachments.get(att_id))
     f = await form(request)
-    attachments.edit(att_id, f.get("title", ""), f.get("language", ""))
+    attachments.rename(att_id, f.get("title", ""))
     return go(ATTACHMENTS_PAGE, msg="Saved.")
 
 

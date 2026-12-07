@@ -456,6 +456,10 @@ MIGRATIONS: list[str] = [
       created_at   TEXT NOT NULL
     );
     """,
+    # 24: each attachment is its own download button, so none is picked by the letter's language any more
+    """
+    ALTER TABLE attachments DROP COLUMN language;
+    """,
 ]
 
 

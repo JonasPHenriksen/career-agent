@@ -146,6 +146,8 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 1.25rem 0; }
 .btn.ghost:hover { background: var(--sunken); }
 .btn.danger { color: var(--bad); }
 .btn.small { padding: .28rem .6rem; font-size: .84rem; }
+.btn.attachment { max-width: 18rem; }  /* a long name from the file name ends in … instead of stretching the row */
+.btn.attachment span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .btn[disabled], .btn.busy { opacity: .6; cursor: progress; }
 .btn[aria-disabled="true"], .btn[aria-disabled="true"]:hover { opacity: .45; cursor: not-allowed; background: var(--surface); }
 .btn.ghost[aria-disabled="true"], .btn.ghost[aria-disabled="true"]:hover { background: transparent; }

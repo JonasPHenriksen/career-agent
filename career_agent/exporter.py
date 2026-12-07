@@ -58,7 +58,6 @@ MONTHS = {
 DOC_WORDS = {
     "letter": {"da": "Ansøgning", "no": "Søknad", "sv": "Ansökan", "de": "Bewerbung", "en": "Cover letter"},
     "cv": {"da": "CV", "no": "CV", "sv": "CV", "de": "Lebenslauf", "en": "CV"},
-    "attachments": {"da": "Bilag", "no": "Vedlegg", "sv": "Bilagor", "de": "Anlagen", "en": "Attachments"},
     "att": {"da": "Att.", "no": "Att.", "sv": "Att.", "de": "z. Hd.", "en": "Attn."},
 }
 
