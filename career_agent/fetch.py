@@ -338,9 +338,8 @@ def page_links(html: str, base_url: str, limit: int = 300) -> list[dict]:
         if href.startswith(("#", "mailto:", "tel:", "javascript:")):
             continue
         url = canonical_url(urljoin(base_url, href))
-        text = " ".join(a.get_text(" ", strip=True).split())[:160]
-        parent = a.find_parent(["li", "article", "div", "tr"])
-        context = " ".join(parent.get_text(" ", strip=True).split())[:200] if parent else ""
+        text = _words(a)[:160]
+        context = _card_text(a, url, base_url)[:200]
         if not text:  # a card whose link covers it without words of its own: the card's text names the link
             text = context[:160]
         if not text or len(text) < 4 or url in seen or url.rstrip("/") == base_url.rstrip("/"):
@@ -351,6 +350,51 @@ def page_links(html: str, base_url: str, limit: int = 300) -> list[dict]:
         if len(out) >= limit:
             break
     return out
+
+
+def _words(el) -> str:
+    return " ".join(el.get_text(" ", strip=True).split())
+
+
+def _card_text(a, url: str, base_url: str) -> str:
+    """The words around a link: its nearest block's. When that block says nothing beyond the link's own words (a
+    "Læs mere" button in a corner of a card), the words of the largest block around it that links nowhere else: the
+    whole card, title included. 2026-12-07: Kamstrup's job links all read "Læs mere" with the title three blocks up,
+    and became jobs called "Læs mere"."""
+    parent = a.find_parent(["li", "article", "div", "tr"])
+    context = _words(parent) if parent else ""
+    if context and context != _words(a):
+        return context
+    card = None
+    for up in a.parents:
+        if up.name in ("body", "html", "[document]"):
+            break
+        others = (o["href"].strip() for o in up.find_all("a", href=True))
+        if any(canonical_url(urljoin(base_url, h)) != url for h in others
+               if not h.startswith(("#", "mailto:", "tel:", "javascript:"))):
+            break  # this block holds other links too: it's the list, not the card
+        card = up
+    return _words(card) if card else context
+
+
+def forbidden_frames(html: str, base_url: str) -> list[str]:
+    """The sites of this page's frames whose robots rules don't let the app read them. The browser leaves such frames
+    empty (browser._route), so an ad that sits in one can't be read: Kamstrup's career pages hold each ad in a frame
+    from recruit.hr-on.com, which forbids robots everywhere (2026-12-07). A site that can't be reached isn't named."""
+    from . import robots
+
+    hosts: list[str] = []
+    for frame in BeautifulSoup(html or "", "html.parser").find_all("iframe", src=True):
+        src = urljoin(base_url, frame["src"].strip())
+        host = urlparse(src).netloc.lower().removeprefix("www.")
+        if not src.startswith(("http://", "https://")) or not host or host in hosts:
+            continue
+        try:
+            if robots.check(src):
+                hosts.append(host)
+        except FetchError:
+            pass
+    return hosts
 
 
 def looks_like_feed(resp: httpx2.Response) -> bool:

@@ -242,3 +242,32 @@ def test_a_sent_application_and_its_job_cannot_be_removed(fake):
     assert f'action="/applications/{app_id}/delete"' in c.get(f"/applications/{app_id}?tab=history").text
     c.post(f"/applications/{app_id}/delete", follow_redirects=False)
     assert not db.q1("SELECT 1 FROM applications WHERE id = ?", (app_id,)), "back to a draft: it can go"
+
+
+def test_unread_jobs_you_left_alone_for_3_months_are_set_aside(fake):
+    # Asked 2026-12-07: "if i have not done anything about them for 3 months can we just have it removed"
+    from career_agent import history
+
+    src = db.insert("sources", {"name": "Jobnet", "kind": "collect", "url": "https://jobnet.example", "created_at": db.now()})
+    old = db.days_ago(100)
+
+    def job(n, **kw):
+        return db.insert("jobs", {"url": f"https://x.example/{n}", "title": f"Job {n}", "company_name": "FinPay",
+                                  "status": "new", "parse_status": "error", "source_id": src, "created_at": old,
+                                  "parse_error": "No text found on the page (it may need JavaScript). Paste the ad text "
+                                  "instead.", **kw})
+    stale, closed = job(1), job(2, deadline="2026-01-01")  # closed: already off the list, set aside all the same
+    fresh, kept, yours = job(3, created_at=db.now()), job(4, keep=1), job(5, source_id=None)
+    busy = job(6, parse_error="The model is overloaded right now.")  # tried again by itself, not waiting for you
+    applied, touched = job(7), job(8)
+    db.insert("applications", {"job_id": applied, "status": "drafting", "created_at": db.now()})
+    with history.op("POST /jobs/8/notes", source="you"):
+        db.update("jobs", touched, {"notes": "Ask about it at the fair"})
+    with history.op("Housekeeping") as o:
+        assert jobs.set_aside_unread() == 2
+    status = {r["id"]: (r["status"], r["notes"]) for r in db.q("SELECT id, status, notes FROM jobs")}
+    assert status[stale] == status[closed] == ("filtered", jobs.UNREAD_NOTE)
+    assert all(status[j][0] == "new" for j in (fresh, kept, yours, busy, applied, touched))
+    assert stale not in [j["id"] for j in jobs.needing_text()]
+    history.undo(o.id)
+    assert db.q1("SELECT status FROM jobs WHERE id = ?", (stale,))["status"] == "new", "History brings it back"

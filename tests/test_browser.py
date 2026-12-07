@@ -275,3 +275,26 @@ def test_a_failed_source_check_leaves_the_failed_work_box_once_the_source_is_fin
     db.update("sources", moved, {"last_status": "20 listings, 3 new, 1 kept for review", "last_error": None,
                                  "last_run_at": db.now()})
     assert "jobs.old.example refuses automated visitors" not in page(), "checked fine since: settled"
+
+
+def test_an_ad_in_a_frame_whose_robots_rules_say_no_says_so(fake, monkeypatch):
+    # 2026-12-07: Kamstrup's ads sit in recruit.hr-on.com frames (Disallow: /); they said "No text found (it may need
+    # JavaScript)", which sent you looking for the wrong cause.
+    from career_agent import robots, tasks
+
+    class Page:
+        text = '<div id="__next"><iframe src="https://recruit.hr-on.example/frame-api/job/1"></iframe></div>'
+        url, headers = "https://www.kamstrup.example/job-post?jobId=1", {"content-type": "text/html"}
+
+    monkeypatch.setattr(fetch, "ad_page", lambda url: Page())
+    monkeypatch.setattr(robots, "rules_for", lambda url: [(False, "/")] if "hr-on" in url else [])
+    job_id = db.insert("jobs", {"url": Page.url, "title": "Personal Assistant to CFO", "company_name": "Kamstrup",
+                                "status": "new", "parse_status": "pending", "source_id": None, "created_at": db.now()})
+    with pytest.raises(fetch.FetchError, match="frame from recruit.hr-on.example, whose robots rules"):
+        jobs.parse(job_id)
+    job = jobs.get(job_id)
+    assert jobs.needs_text(job).startswith("The ad sits in a frame") and not tasks.is_passing(job["parse_error"])
+    assert not fake.calls, "nothing to read: no model"
+    monkeypatch.setattr(robots, "rules_for", lambda url: [])
+    with pytest.raises(fetch.FetchError, match="No text found"):
+        jobs.parse(job_id)  # a frame robots may read isn't blamed

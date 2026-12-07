@@ -280,3 +280,19 @@ def test_a_card_whose_link_has_no_words_is_named_by_the_card():
     assert [(link["url"], link["text"]) for link in links] == [
         ("https://example.com/jobs/123", "Backend Engineer Acme · Aarhus"), ("https://example.com/jobs/456", "Data Engineer"),
         ("https://example.com/about", "About us")]
+
+
+def test_a_read_more_button_is_named_by_its_whole_card():
+    # 2026-12-07: Kamstrup's job links all read "Læs mere", the job's title three blocks up in its card
+    card = ('<article class="vacancy"><h3>{t}</h3><div class="data"><div class="desc"><p>{d}</p><div class="meta">'
+            '<span>Afdeling Finance</span><div class="cta"><a href="/job-post?jobId={n}">Læs mere</a></div></div></div>'
+            '</div></article>')
+    html = ('<div class="list">' + card.format(t="Personal Assistant to CFO", d="Work with senior leaders?", n=1)
+            + card.format(t="Senior Development Engineer", d="Cloud applications for utilities.", n=2) + '</div>'
+            '<ul><li><a href="/about">About us</a></li><li><a href="/contact">Contact</a></li></ul>')
+    links = {link["url"]: (link["text"], link["context"]) for link in fetch.page_links(html, "https://example.com/karriere")}
+    first = next(v for u, v in links.items() if "jobId=1" in u)
+    second = next(v for u, v in links.items() if "jobId=2" in u)
+    assert first == ("Læs mere", "Personal Assistant to CFO Work with senior leaders? Afdeling Finance Læs mere")
+    assert second[1].startswith("Senior Development Engineer"), "each card its own title, not the list's"
+    assert links["https://example.com/about"] == ("About us", ""), "a menu item's block is the menu: nothing to add"

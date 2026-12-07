@@ -321,11 +321,17 @@ def parse(job_id: int, use_text: bool = False) -> dict:
         # paste as "only a teaser" or "no text found".
         if _gone_by_its_page(job, seen):
             return {"title": job["title"], "skipped": "ad gone"}
+    ad_chars = max(len(text), len((jsonld or {}).get("description") or ""))
+    framed = fetch.forbidden_frames(seen.html, seen.url) if seen is not None and ad_chars < MIN_AD_CHARS else []
+    if framed:  # the ad is in a frame the app may not read (2026-12-07, Kamstrup's ads in recruit.hr-on.com frames)
+        msg = (f"The ad sits in a frame from {framed[0]}, whose robots rules don't let the app read it. Open the ad and "
+               "paste its text.")
+        db.update("jobs", job_id, {"parse_status": "error", "parse_error": msg})
+        raise fetch.FetchError(msg)
     if not text and not jsonld:
         msg = "No text found on the page (it may need JavaScript). Paste the ad text instead."
         db.update("jobs", job_id, {"parse_status": "error", "parse_error": msg})
         raise fetch.FetchError(msg)
-    ad_chars = max(len(text), len((jsonld or {}).get("description") or ""))
     if not use_text and ad_chars < MIN_AD_CHARS:  # the page couldn't be read, and the feed only gave a teaser
         msg = (f"Only a teaser of the ad could be read ({ad_chars} characters): too little to judge the job. "
                "Paste the full ad text.") if not refused else (
@@ -534,6 +540,28 @@ def needing_text() -> list[dict]:
     rows = db.q(f"SELECT j.* FROM jobs j WHERE {NEEDS_TEXT_SQL} AND {open_sql()} ORDER BY j.id DESC",
                 (date.today().isoformat(),))
     return [r for r in rows if needs_text(r)]
+
+
+UNREAD_DAYS = 90
+UNREAD_NOTE = ("Set aside: the app couldn't read its ad, and you hadn't done anything with it for 3 months. History can "
+               "undo it.")
+
+
+def set_aside_unread(days: int = UNREAD_DAYS) -> int:
+    """Jobs whose ad the app couldn't read, found `days` days ago and left alone by you since, are set aside. Leaving
+    alone means no change of yours to the job in History (kept for good); jobs you keep, added yourself or applied to
+    stay. Asked 2026-12-07: "if i have not done anything about them for 3 months can we just have it removed"."""
+    cutoff = db.days_ago(days)
+    rows = db.q(f"SELECT j.* FROM jobs j WHERE {NEEDS_TEXT_SQL} AND j.source_id IS NOT NULL AND j.keep = 0 "
+                "AND j.created_at < ? AND NOT EXISTS (SELECT 1 FROM changes ch JOIN change_ops o ON o.id = ch.op_id "
+                "WHERE ch.tbl = 'jobs' AND ch.row_key = CAST(j.id AS TEXT) AND o.source = 'you' AND o.at >= ?)",
+                (cutoff, cutoff))
+    n = 0
+    for r in rows:
+        if needs_text(r):
+            _filter_out(r["id"], UNREAD_NOTE)
+            n += 1
+    return n
 
 
 def move_listing_dates() -> int:

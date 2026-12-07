@@ -111,6 +111,7 @@ def _handlers() -> dict:
         access.seed()
         result["sites"] = access.recheck()  # sites the app couldn't read: has the door opened? (fetches, no model)
         result["reminders"] = todos.notify_due()  # dated to-dos whose day has come: one notification each
+        result["unread_set_aside"] = jobs.set_aside_unread()  # unread ads you left alone for 3 months
         if not on_hold():  # drafts you've sent or removed are replaced, also on a day without new jobs
             result["drafted"] = len(jobs.top_up_drafts())
         return result
