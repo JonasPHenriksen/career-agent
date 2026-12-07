@@ -87,7 +87,7 @@
     <div style="min-width:0">
       <a class="t" href="/jobs/{{ j.id }}">{{ j.title or j.url or 'Untitled' }}</a>
       <div class="m">
-        {% if j.company_name %}<span class="key">{{ j.company_name }} {{ grade(j.badge) }}</span>{% endif %}
+        {% if employer(j) %}<span class="key">{{ employer(j) }} {{ grade(j.badge) }}</span>{% endif %}
         {% if j.location %}<span>{{ j.location }}</span>{% endif %}
         {% if j.work_mode and j.work_mode != 'unknown' %}<span>{{ j.work_mode }}</span>{% endif %}
         {{ when_due(j) }}

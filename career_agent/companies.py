@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter
 from statistics import median
 
 from . import db, settings
 from .llm import jsonutil as J
 
-_SUFFIX = re.compile(r"\b(a/s|aps|a\.s\.|ab|as|asa|gmbh|ltd|limited|inc|llc|i/s|p/s|plc|oy|bv|nv|sa|ag)\b\.?", re.I)
+_ENDINGS = r"a/s|aps|a\.s\.|ab|as|asa|gmbh|ltd|limited|inc|llc|i/s|p/s|plc|oy|bv|nv|sa|ag"
+_SUFFIX = re.compile(rf"\b({_ENDINGS})\b\.?", re.I)
+_ENDING = re.compile(rf"[\s,]+({_ENDINGS})\.?$", re.I)
 
 
 def norm_name(name: str | None) -> str:
@@ -17,6 +20,47 @@ def norm_name(name: str | None) -> str:
     s = "".join(ch for ch in s if not unicodedata.combining(ch))
     s = _SUFFIX.sub(" ", s)
     return re.sub(r"[^\w]+", " ", s).strip()
+
+
+# One company is written differently from ad to ad: "Netcompany" and "Netcompany A/S", "DANFOSS A/S" and "Danfoss".
+# Its one name, the one the Companies page and the lists of jobs and applications show, is the spelling its ads use
+# most, without the legal ending, and in ordinary capitals when any ad writes it so ("KMD" stays KMD). The job and
+# its letter keep the ad's own spelling.
+def plain_name(name: str | None) -> str:
+    s = " ".join((name or "").split())
+    return _ENDING.sub("", s).strip(" ,") or s
+
+
+def best_name(spellings: list[str], current: str | None = None) -> str:
+    """The one name for a company its ads write as `spellings` (oldest first). The name it has counts as one more
+    spelling and wins a tie, so a name doesn't flip back and forth."""
+    names = [plain_name(s) for s in [*spellings, current] if (s or "").strip()]
+    if not names:
+        return ""
+    names = [n for n in names if not n.isupper()] or names
+    counts = Counter(names)
+    top = max(counts.values())
+    now = plain_name(current)
+    return now if counts.get(now) == top else next(n for n in names if counts[n] == top)
+
+
+def employer(row: dict) -> str:
+    """The employer a list shows for a job or application: its company's one name (`employer`, joined from companies),
+    or for an ad the app hasn't read, so isn't linked to a company, the ad's spelling without the legal ending."""
+    return row.get("employer") or plain_name(row.get("company_name"))
+
+
+def settle_name(company_id: int | None) -> None:
+    """Give the company its one name (best_name), from how the ads linked to it write it."""
+    row = db.q1("SELECT name FROM companies WHERE id = ?", (company_id,)) if company_id else None
+    if not row:
+        return
+    spellings = [r["company_name"] for r in db.q("SELECT company_name FROM jobs WHERE company_id = ? ORDER BY id",
+                                                 (company_id,))]
+    name = best_name(spellings, row["name"])[:200]
+    # Names are unique whatever their capitals: one another company already has is left alone.
+    if name and name != row["name"] and not db.q1("SELECT 1 FROM companies WHERE name = ? AND id != ?", (name, company_id)):
+        db.update("companies", company_id, {"name": name})
 
 
 def upsert(name: str | None, website: str | None = None, description: str | None = None,

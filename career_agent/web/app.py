@@ -33,6 +33,7 @@ templates.env.globals["still_open_email"] = emails.still_open  # the ad notices 
 templates.env.globals["ad_uncertain"] = adcheck.uncertain
 templates.env.globals["kept_app"] = tracker.kept  # a sent application: its delete and dismiss buttons are greyed out
 templates.env.globals["kept_note"] = tracker.KEPT_NOTE
+templates.env.globals["employer"] = companies.employer  # one name per employer in the lists, not each ad's spelling
 
 
 def chosen_model(f: dict) -> dict:
@@ -247,20 +248,22 @@ def today(request: Request):
     drafts = rank.urgent_first(db.q(
         "SELECT a.*, j.title AS job_title, j.company_name, j.company_id, j.location, j.work_mode, j.fit_score, "
         "j.deadline, j.details, j.posted_at, j.created_at AS job_created_at, j.gone_at, j.open_said_at, j.checked_at, "
-        "j.check_note "
-        "FROM applications a JOIN jobs j ON j.id = a.job_id "
+        "j.check_note, c.name AS employer "
+        "FROM applications a JOIN jobs j ON j.id = a.job_id LEFT JOIN companies c ON c.id = j.company_id "
         "WHERE a.status IN ('drafting', 'draft', 'ready') ORDER BY a.updated_at DESC"))
     for a in drafts:
         a["claims_d"] = db.jload(a["claims"], {}) or {}
         a["voice_d"] = db.jload(a["voice"], {}) or {}
     matches = [j for j in rank.best_first(db.q(  # the next best after the drafts, worth a look
-        "SELECT j.* FROM jobs j WHERE j.fit_score >= ? AND j.status IN ('new', 'shortlisted') "
+        "SELECT j.*, c.name AS employer FROM jobs j LEFT JOIN companies c ON c.id = j.company_id "
+        "WHERE j.fit_score >= ? AND j.status IN ('new', 'shortlisted') "
         "AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.job_id = j.id) "
         f"AND {jobs.open_sql()}", (MATCH_FLOOR, date.today().isoformat())))
         if j["rank"]["score"] >= MATCH_FLOOR][:8]
     for j in matches:
         j["urgency"] = rank.urgency(j)
-    interviews = db.q("SELECT a.*, j.title AS job_title, j.company_name FROM applications a JOIN jobs j ON j.id = a.job_id "
+    interviews = db.q("SELECT a.*, j.title AS job_title, j.company_name, c.name AS employer FROM applications a "
+                      "JOIN jobs j ON j.id = a.job_id LEFT JOIN companies c ON c.id = j.company_id "
                       "WHERE a.status IN ('interview', 'offer') ORDER BY a.last_event_at DESC")
     errors = [t for t in db.q("SELECT * FROM tasks WHERE status = 'error' AND finished_at >= ? ORDER BY id DESC LIMIT 50",
                               (db.days_ago(2),)) if not _settled_failure(t)][:5]
@@ -485,10 +488,11 @@ def jobs_list(request: Request, view: str = "inbox", sort: str = "best", q: str 
         where.append(f"NOT {jobs.open_sql()} AND a.id IS NULL")
         params.append(today_s)
     if q:
-        where.append("(j.title LIKE ? OR j.company_name LIKE ? OR j.location LIKE ?)")
-        params += [f"%{q}%"] * 3
+        where.append("(j.title LIKE ? OR j.company_name LIKE ? OR c.name LIKE ? OR j.location LIKE ?)")
+        params += [f"%{q}%"] * 4
     order = {"score": "j.fit_score IS NULL, j.fit_score DESC, j.id DESC"}.get(sort, "j.id DESC")
-    sql = ("SELECT j.*, a.id AS app_id, a.status AS app_status FROM jobs j LEFT JOIN applications a ON a.job_id = j.id"
+    sql = ("SELECT j.*, a.id AS app_id, a.status AS app_status, c.name AS employer FROM jobs j "
+           "LEFT JOIN applications a ON a.job_id = j.id LEFT JOIN companies c ON c.id = j.company_id"
            + (" WHERE " + " AND ".join(where) if where else "") + f" ORDER BY {order}")
     rows = db.q(sql, params)  # ranked here, not in SQL: distance and employer size count too (rank.py)
     if view == "needs-text":
@@ -1212,8 +1216,10 @@ def application_delete(request: Request, app_id: int):
 
 @app.get("/tracker")
 def tracker_page(request: Request):
-    rows = db.q("SELECT a.*, j.title AS job_title, j.company_name, j.company_id, j.fit_score, j.deadline FROM applications a "
-                "JOIN jobs j ON j.id = a.job_id ORDER BY COALESCE(a.last_event_at, a.updated_at, a.created_at) DESC")
+    rows = db.q("SELECT a.*, j.title AS job_title, j.company_name, j.company_id, j.fit_score, j.deadline, "
+                "c.name AS employer FROM applications a JOIN jobs j ON j.id = a.job_id "
+                "LEFT JOIN companies c ON c.id = j.company_id "
+                "ORDER BY COALESCE(a.last_event_at, a.updated_at, a.created_at) DESC")
     columns = [(label, [r for r in rows if r["status"] in sts]) for label, sts in tracker.BOARD]
     return render(request, "tracker.html", columns=columns, followups=tracker.followups_due(),
                   status_labels=tracker.STATUS_LABELS)

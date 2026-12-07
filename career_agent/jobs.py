@@ -419,6 +419,7 @@ def parse(job_id: int, use_text: bool = False) -> dict:
         "details": db.jdump(details), "fingerprint": fp, "reposted": reposted,
         "parse_status": "parsed", "updated_at": db.now(),
     })
+    companies.settle_name(company_id)  # this ad's spelling may change which one the company goes by
     if may_skip:
         skip = jobkinds.unwanted(title, None, d["employment_type"], d["seniority"])
         if skip:

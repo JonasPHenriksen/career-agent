@@ -174,6 +174,45 @@ def test_the_inbox_shows_job_ads_open_applications_or_both_and_remembers_it(fake
     assert 'value="ads" aria-pressed="true"' in c.get("/jobs").text, "an unknown choice changes nothing"
 
 
+def test_an_employer_goes_by_one_name_in_the_lists(fake):
+    from career_agent import companies
+
+    assert companies.best_name(["Netcompany A/S", "Netcompany", "Netcompany"], "Netcompany A/S") == "Netcompany"
+    assert companies.best_name(["DANFOSS A/S", "DANFOSS A/S", "Danfoss"], "DANFOSS A/S") == "Danfoss", "not in capitals"
+    assert companies.best_name(["KMD A/S", "KMD"], "KMD A/S") == "KMD", "unless every ad writes it so"
+    assert companies.best_name(["Eficode A/S", "Eficode"], "Eficode A/S") == "Eficode"
+    assert companies.best_name(["JN DATA", "JN Data"], "JN DATA") == "JN Data"
+    assert companies.best_name(["Lunar", "Lunar ApS", "Lunar ApS"], "Lunar") == "Lunar"
+    assert companies.best_name([], "Kamstrup A/S") == "Kamstrup", "no ads yet: its own name, plain"
+    assert companies.plain_name("NRGI (via MOMENT A/S)") == "NRGI (via MOMENT A/S)", "only a legal ending at the end"
+    assert companies.plain_name("A/S") == "A/S" and companies.plain_name("Terma, A/S") == "Terma"
+
+    cid = companies.upsert("Netcompany A/S")
+    assert companies.upsert("Netcompany") == cid
+
+    def job(n, spelling):
+        return db.insert("jobs", {"url": f"https://x.example/{n}", "title": f"Udvikler {n}", "company_name": spelling,
+                                  "company_id": cid, "status": "new", "parse_status": "parsed", "fit_score": 80,
+                                  "created_at": db.now()})
+    first = job(1, "Netcompany A/S")
+    job(2, "Netcompany"), job(3, "Netcompany")
+    companies.settle_name(cid)
+    assert db.q1("SELECT name FROM companies WHERE id = ?", (cid,))["name"] == "Netcompany"
+    db.insert("companies", {"name": "SYSTEMATIC", "created_at": db.now()})  # two rows for one employer, from before
+    taken = db.insert("companies", {"name": "Systematic A/S", "created_at": db.now()})
+    companies.settle_name(taken)  # "Systematic" is taken (names are unique whatever their capitals): no crash
+    assert db.q1("SELECT name FROM companies WHERE id = ?", (taken,))["name"] == "Systematic A/S"
+    db.insert("applications", {"job_id": first, "status": "draft", "created_at": db.now(), "updated_at": db.now()})
+    db.insert("jobs", {"url": "https://x.example/4", "title": "Udvikler 4", "company_name": "Netcompany A/S",
+                       "status": "new", "parse_status": "skipped", "created_at": db.now()})  # not read: no company yet
+    c = TestClient(app)
+    for url in ("/jobs", "/jobs?view=all", "/jobs?view=applying", "/", "/tracker", "/companies?show=all"):
+        page = c.get(url).text
+        assert "Netcompany" in page and "Netcompany A/S" not in page, url
+    assert "Udvikler 1" in c.get("/jobs?view=all&q=Netcompany").text
+    assert "Netcompany A/S" in c.get(f"/jobs/{first}").text, "the job itself keeps the ad's spelling"
+
+
 def test_a_sent_application_and_its_job_cannot_be_removed(fake):
     _, job_id, app_id = _seed()
     c = TestClient(app)

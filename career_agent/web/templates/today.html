@@ -117,7 +117,7 @@
       <li>
         <div class="grow">
           <a class="title" href="/applications/{{ a.id }}">{{ a.job_title or 'Untitled job' }}</a>
-          <span class="meta">{{ a.company_name or '' }} {{ when_due(a) }}</span>
+          <span class="meta">{{ employer(a) }} {{ when_due(a) }}</span>
           <div class="row small" style="margin-top:.2rem">
             {% if a.status == 'drafting' %}<span class="pill st-drafting">Writing…</span>
             {% elif a.status == 'ready' %}<span class="pill st-ready">Ready to send</span>
@@ -142,7 +142,7 @@
       {% for j in matches %}
       <li>
         {{ ranked(j) }}
-        <div class="grow"><a class="title" href="/jobs/{{ j.id }}">{{ j.title }}</a><span class="meta">{{ j.company_name or '' }}{% if j.location %} · {{ j.location }}{% endif %} {{ when_due(j) }}</span>{% if j.rank.points %}<span class="small muted">Fit {{ j.fit_score }}{% for n, why in j.rank.points %}{{ ':' if loop.first else ',' }} −{{ n }} {{ why }}{% endfor %}</span>{% endif %}</div>
+        <div class="grow"><a class="title" href="/jobs/{{ j.id }}">{{ j.title }}</a><span class="meta">{{ employer(j) }}{% if j.location %} · {{ j.location }}{% endif %} {{ when_due(j) }}</span>{% if j.rank.points %}<span class="small muted">Fit {{ j.fit_score }}{% for n, why in j.rank.points %}{{ ':' if loop.first else ',' }} −{{ n }} {{ why }}{% endfor %}</span>{% endif %}</div>
         <form method="post" action="/jobs/{{ j.id }}/write" class="inline"><button class="btn small" data-busy="Starting…">Write</button></form>
       </li>
       {% endfor %}
@@ -156,7 +156,7 @@
     {% if deadlines %}
     <ul class="list">
       {% for d in deadlines %}
-      <li><div class="grow"><a class="title" href="{{ '/applications/%d'|format(d.app_id) if d.app_id else '/jobs/%d'|format(d.job_id) }}">{{ d.title }}</a><span class="meta">{{ d.company_name or '' }} · {{ deadline(d.deadline) }}{% if d.app_status %} · {{ 'draft ready' if d.app_status in ('draft','ready') else 'writing' }}{% else %} · not started{% endif %}</span></div>{{ ranked(d) }}</li>
+      <li><div class="grow"><a class="title" href="{{ '/applications/%d'|format(d.app_id) if d.app_id else '/jobs/%d'|format(d.job_id) }}">{{ d.title }}</a><span class="meta">{{ employer(d) }} · {{ deadline(d.deadline) }}{% if d.app_status %} · {{ 'draft ready' if d.app_status in ('draft','ready') else 'writing' }}{% else %} · not started{% endif %}</span></div>{{ ranked(d) }}</li>
       {% endfor %}
     </ul>
     {% else %}<p class="empty">No deadlines coming up.</p>{% endif %}
@@ -167,7 +167,7 @@
     {% if followups %}
     <ul class="list">
       {% for a in followups %}
-      <li><div class="grow"><a class="title" href="/applications/{{ a.id }}?tab=timeline#followup">{{ a.job_title }}</a><span class="meta">{{ a.company_name or '' }} · sent {{ a.applied_at|ago }}, no answer yet</span></div>
+      <li><div class="grow"><a class="title" href="/applications/{{ a.id }}?tab=timeline#followup">{{ a.job_title }}</a><span class="meta">{{ employer(a) }} · sent {{ a.applied_at|ago }}, no answer yet</span></div>
         <a class="btn small" href="/applications/{{ a.id }}?tab=timeline#followup">Follow-up email</a></li>
       {% endfor %}
     </ul>
@@ -179,7 +179,7 @@
     <h2>Interviews &amp; offers</h2>
     <ul class="list">
       {% for a in interviews %}
-      <li><div class="grow"><a class="title" href="/applications/{{ a.id }}?tab=interview">{{ a.job_title }}</a><span class="meta">{{ a.company_name or '' }} · {{ 'Offer!' if a.status == 'offer' else 'Interviewing' }}</span></div>
+      <li><div class="grow"><a class="title" href="/applications/{{ a.id }}?tab=interview">{{ a.job_title }}</a><span class="meta">{{ employer(a) }} · {{ 'Offer!' if a.status == 'offer' else 'Interviewing' }}</span></div>
         <a class="btn small" href="/applications/{{ a.id }}?tab=interview">Prep</a></li>
       {% endfor %}
     </ul>

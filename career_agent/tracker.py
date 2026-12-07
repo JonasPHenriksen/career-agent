@@ -193,8 +193,8 @@ def maintenance() -> dict:
 def followups_due() -> list[dict]:
     days = int(settings.get("automation").get("followup_days") or 10)
     return db.q(
-        "SELECT a.id, a.applied_at, j.title AS job_title, j.company_name FROM applications a "
-        "JOIN jobs j ON j.id = a.job_id WHERE a.status = 'applied' AND a.first_response_at IS NULL "
+        "SELECT a.id, a.applied_at, j.title AS job_title, j.company_name, c.name AS employer FROM applications a "
+        "JOIN jobs j ON j.id = a.job_id LEFT JOIN companies c ON c.id = j.company_id WHERE a.status = 'applied' AND a.first_response_at IS NULL "
         "AND a.applied_at < ? AND NOT EXISTS (SELECT 1 FROM events e WHERE e.application_id = a.id "
         "AND e.type = 'followup_sent') ORDER BY a.applied_at", (db.days_ago(days),))
 
@@ -216,8 +216,8 @@ def deadlines_soon(days: int = 7) -> list[dict]:
     today = date.today()
     return db.q(
         "SELECT j.id AS job_id, j.title, j.company_name, j.company_id, j.location, j.work_mode, j.details, j.deadline, "
-        "j.fit_score, a.id AS app_id, a.status AS app_status "
-        "FROM jobs j LEFT JOIN applications a ON a.job_id = j.id "
+        "j.fit_score, a.id AS app_id, a.status AS app_status, c.name AS employer "
+        "FROM jobs j LEFT JOIN applications a ON a.job_id = j.id LEFT JOIN companies c ON c.id = j.company_id "
         "WHERE j.deadline BETWEEN ? AND ? AND j.status != 'dismissed' AND j.status != 'filtered' "
         "AND (a.id IS NULL OR a.status IN ('drafting', 'draft', 'ready')) ORDER BY j.deadline",
         (today.isoformat(), (today + timedelta(days=days)).isoformat()))
