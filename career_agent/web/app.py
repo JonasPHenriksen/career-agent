@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import escape
 
-from .. import (adcheck, backup, brand, browser, collect, companies, compare, config, cvdata, cvrender, db, emails, exporter, history, ingest, insights, jobkinds, jobs, keychain, knowledge, llm,
+from .. import (adcheck, attachments, backup, brand, browser, collect, companies, compare, config, cvdata, cvrender, db, emails, exporter, history, ingest, insights, jobkinds, jobs, keychain, knowledge, llm,
                 profile, rank, redo, retrieval, review, settings, sources, tasks, todos, tracker, voice, writer)
 from . import helpers
 from .. import health as data_health  # the app's own /health endpoint is named health
@@ -732,6 +732,8 @@ def application(request: Request, app_id: int, tab: str = ""):
                   event_labels=tracker.EVENT_LABELS, status_labels=tracker.STATUS_LABELS,
                   badge=companies.badge(a["company_id"]), task_labels=tasks.TASK_LABELS, today=date.today().isoformat(),
                   apply_mail=emails.application(a) if tab == "send" else None,
+                  attached=attachments.for_letter(a["language"]) if tab == "send" else [],
+                  n_attachments=len(attachments.items()) if tab == "send" else 0,
                   followup_mail=emails.followup(a) if a["applied_at"] else None, followup_due=tracker.followup_due(a))
 
 
@@ -928,6 +930,13 @@ def application_export(request: Request, app_id: int, name: str):
         body = json.dumps(cvdata.to_json_resume(data), ensure_ascii=False, indent=2)
         filename = exporter.filename("cv", "json", a.get("company_name"), a.get("language"))
         return Response(body, media_type="application/json",
+                        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"})
+    if (kind, fmt) == ("attachments", "pdf"):  # diplomas and references for this letter's language, in one PDF
+        try:
+            data, filename = attachments.for_application(a)
+        except attachments.AttachmentError as e:
+            return go(f"/applications/{app_id}?tab=send", err=f"No attachments PDF: {e}")
+        return Response(data, media_type="application/pdf",
                         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"})
     if kind not in ("letter", "cv") or fmt not in ("pdf", "docx"):
         raise HTTPException(404)
@@ -1331,7 +1340,9 @@ def profile_page(request: Request, tab: str = "about"):
                   style_locked=settings.get("state").get("style_locked"), busy=busy, metrics=voice.METRICS,
                   style_error=tasks.last_error("style"), outcome_labels=profile.OUTCOME_LABELS,
                   search=retrieval.status() if tab == "documents" else None,
-                  agent=knowledge.status() if tab == "documents" else None)
+                  agent=knowledge.status() if tab == "documents" else None,
+                  attachments=attachments.items() if tab == "documents" else [],
+                  attachment_languages=attachments.LANGUAGES)
 
 
 @app.get("/profile/progress")
@@ -1389,6 +1400,59 @@ async def documents_upload(request: Request):
         tasks.enqueue("embed_index", {}, ref="index")
     msg = f"Imported {len(added)} file{'s' if len(added) != 1 else ''}" + (f", {skipped} already imported" if skipped else "") + "."
     return go("/profile?tab=documents", msg=msg, err="; ".join(errors)[:900] or None)
+
+
+# Attachments: diplomas, certificates and references to send along (attachments.py). Nothing reads them.
+
+ATTACHMENTS_PAGE = "/profile?tab=documents#attachments"
+
+
+@app.post("/attachments/upload")
+async def attachments_upload(request: Request):
+    data = await request.form()
+    added, already, errors = 0, 0, []
+    for up in (f for f in data.getlist("files") if getattr(f, "filename", None)):
+        try:
+            _, created = attachments.add(up.filename, await up.read())
+            added, already = added + created, already + (not created)
+        except attachments.AttachmentError as e:
+            errors.append(f"{up.filename}: {e}")
+    msg = (f"Added {added} attachment{'s' if added != 1 else ''}." if added else "") + \
+          (f" {already} {'was' if already == 1 else 'were'} already there." if already else "")
+    return go(ATTACHMENTS_PAGE, msg=msg.strip() or None, err=" ".join(errors)[:900] or None)
+
+
+@app.get("/attachments/{att_id}/file")
+def attachment_file(request: Request, att_id: int):
+    row = need(attachments.get(att_id))
+    try:
+        data, filename, media = attachments.file(row)
+    except attachments.AttachmentError as e:
+        return go(back(request, ATTACHMENTS_PAGE), err=str(e))
+    disposition = "inline" if request.query_params.get("view") else "attachment"
+    return Response(data, media_type=media, headers={"Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(filename)}"})
+
+
+@app.post("/attachments/{att_id}")
+async def attachment_edit(request: Request, att_id: int):
+    need(attachments.get(att_id))
+    f = await form(request)
+    attachments.edit(att_id, f.get("title", ""), f.get("language", ""))
+    return go(ATTACHMENTS_PAGE, msg="Saved.")
+
+
+@app.post("/attachments/{att_id}/up")
+def attachment_up(att_id: int):
+    need(attachments.get(att_id))
+    attachments.move_up(att_id)
+    return go(ATTACHMENTS_PAGE)
+
+
+@app.post("/attachments/{att_id}/delete")
+def attachment_delete(att_id: int):
+    row = need(attachments.get(att_id))
+    attachments.delete(att_id)
+    return go(ATTACHMENTS_PAGE, msg=f"Removed “{row['title']}”.")
 
 
 @app.post("/documents/import")

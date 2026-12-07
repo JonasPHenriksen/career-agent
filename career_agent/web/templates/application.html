@@ -448,7 +448,16 @@
         <a class="btn" href="/applications/{{ a.id }}/export/cv.pdf">CV PDF</a>
         <a class="btn ghost" href="/applications/{{ a.id }}/export/letter.docx">Letter .docx</a>
         <a class="btn ghost" href="/applications/{{ a.id }}/export/cv.docx">CV .docx</a>
+        {% if attached %}<a class="btn" href="/applications/{{ a.id }}/export/attachments.pdf" title="In one PDF: {{ attached|map(attribute='title')|join(', ') }}">Attachments PDF</a>{% endif %}
       </div>
+      {% if attached %}
+      <p class="small text-2" style="margin:.4rem 0 0">Asked for your diploma or references? The attachments PDF has them together. One at a time, as uploaded:
+        {% for t in attached %}<a href="/attachments/{{ t.id }}/file">{{ t.title }}</a> · {% endfor %}<a href="/profile?tab=documents#attachments" class="muted">change</a></p>
+      {% elif n_attachments %}
+      <p class="small text-2" style="margin:.4rem 0 0">None of your attachments is marked for {{ 'Danish' if (a.language or '')[:2] == 'da' else 'English' }} letters. <a href="/profile?tab=documents#attachments">Change that</a></p>
+      {% else %}
+      <p class="small text-2" style="margin:.4rem 0 0">Do they ask for your diploma, certificates or references? <a href="/profile?tab=documents#attachments">Add them once</a>, and they're here for every job.</p>
+      {% endif %}
       <p class="small muted" style="margin:.4rem 0 0">Your name and contact details come from Profile → About you. Style and accent colour: Settings → Writing.</p>
     </li>
     <li><strong>Send it</strong> <span class="text-2">(you press the final button: nothing is sent without you)</span>
@@ -462,7 +471,7 @@
       <details class="send-mail" {{ 'open' if by_email }} style="margin-top:.8rem">
         <summary>{{ 'The email to send it with' if by_email else 'An email to send it with, if you apply by email' }}</summary>
         {{ email_block(apply_mail, 'apply') }}
-        <p class="small muted" style="margin:.4rem 0 0">Copy each field into your email program and attach the letter and CV PDFs from step 2.</p>
+        <p class="small muted" style="margin:.4rem 0 0">Copy each field into your email program and attach the letter and CV PDFs from step 2{% if attached %}, and the attachments PDF if they ask for it{% endif %}.</p>
       </details>
     </li>
     <li><strong>Mark it as sent</strong> so I can track their response and remind you to follow up.

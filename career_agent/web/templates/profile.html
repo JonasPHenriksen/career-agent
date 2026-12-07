@@ -81,6 +81,38 @@
   </section>
 </div>
 
+<section class="card" id="attachments" style="margin-bottom:1rem">
+  <div class="card-head"><h2>Attachments to send along</h2>
+    {% if attachments %}<span class="small muted">{{ attachments|length }} file{{ 's' if attachments|length != 1 }}</span>{% endif %}</div>
+  <p class="small text-2">Your diploma, certificates and reference letters, for when an employer asks for them. They're kept exactly as you upload them, and nothing reads them: they don't go into your career database. Each application's Send step offers them one at a time, or together in one PDF in the order below. Have one in both Danish and English? Mark each for its letters, and the right one goes with each application.</p>
+  {% if attachments %}
+  <ul class="list">
+    {% for t in attachments %}
+    <li>
+      <div class="grow">
+        <form method="post" action="/attachments/{{ t.id }}" class="row">
+          <input type="text" name="title" value="{{ t.title }}" aria-label="Name of {{ t.filename }}" style="flex:1;min-width:12rem;width:auto">
+          <select name="language" aria-label="Which letters {{ t.title }} goes with" style="width:auto">{% for k, l in attachment_languages %}<option value="{{ k }}" {{ 'selected' if t.language == k }}>{{ l }}</option>{% endfor %}</select>
+          <button class="btn small">Save</button>
+        </form>
+        <span class="meta">{{ t.filename }}</span>
+      </div>
+      <a class="btn small ghost" href="/attachments/{{ t.id }}/file?view=1" target="_blank">Open</a>
+      {% if loop.first %}<span class="btn small ghost" style="visibility:hidden" aria-hidden="true">↑</span>{% else %}<form method="post" action="/attachments/{{ t.id }}/up" class="inline"><button class="btn small ghost" title="Earlier in the combined PDF" aria-label="Move {{ t.title }} up">↑</button></form>{% endif %}
+      <form method="post" action="/attachments/{{ t.id }}/delete" class="inline" data-confirm="Remove {{ t.title }}? History can bring it back."><button class="btn small ghost">Remove</button></form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  <form method="post" action="/attachments/upload" enctype="multipart/form-data" style="margin-top:.8rem">
+    <div class="dropzone">
+      <div><strong>Drop files here</strong> or choose them</div>
+      <div class="small muted">PDF, JPG or PNG. A photo or scan becomes an A4 page in the combined PDF.</div>
+      <input type="file" name="files" multiple accept=".pdf,.jpg,.jpeg,.png" aria-label="Choose attachments">
+    </div>
+  </form>
+</section>
+
 <section class="card" id="agents" style="margin-bottom:1rem">
   <div class="card-head"><h2>Agent folder</h2>
     {% if agent and agent.folder %}<span class="small muted">{{ 'Used when writing' if agent.use else 'Not used when writing' }}</span>{% endif %}</div>

@@ -1,6 +1,7 @@
 """A backup of your personal data: one zip you download from Settings → Your data, on whatever device you're using.
 
-It holds a consistent copy of the database (made while the app runs), your files (uploaded documents, your CV photo),
+It holds a consistent copy of the database (made while the app runs), your files (uploaded documents, attachments,
+your CV photo),
 exported PDFs and your notes. Passwords and API keys are never in it. On a server the whole data folder is also in
 the server's own backups; the scheduler keeps a consistent daily copy of the database in data/snapshots for those
 (history.daily_copy), since a copy of the live file taken mid-write may not open.
@@ -18,7 +19,7 @@ from . import config, db
 RESTORE_NOTE = """Career Agent backup, made {when}.
 
 What's in it: career.db (your career database, jobs, applications and settings), files/ (documents you uploaded,
-your CV photo), exports/ (PDFs and Word files the app made) and notes/ (your personal notes). Passwords and API keys
+the attachments you send along, your CV photo), exports/ (PDFs and Word files the app made) and notes/ (your personal notes). Passwords and API keys
 are not in this backup.
 
 To restore: stop the app. In the app's data folder, move career.db, career.db-wal and career.db-shm aside, then put

@@ -58,6 +58,7 @@ MONTHS = {
 DOC_WORDS = {
     "letter": {"da": "Ansøgning", "no": "Søknad", "sv": "Ansökan", "de": "Bewerbung", "en": "Cover letter"},
     "cv": {"da": "CV", "no": "CV", "sv": "CV", "de": "Lebenslauf", "en": "CV"},
+    "attachments": {"da": "Bilag", "no": "Vedlegg", "sv": "Bilagor", "de": "Anlagen", "en": "Attachments"},
     "att": {"da": "Att.", "no": "Att.", "sv": "Att.", "de": "z. Hd.", "en": "Attn."},
 }
 
@@ -118,8 +119,13 @@ def filename(kind: str, ext: str, company: str | None, language: str | None) -> 
     p = settings.get("profile")
     word = DOC_WORDS[kind].get(_lang(language), DOC_WORDS[kind]["en"])
     company = re.sub(r"\s+(A/S|ApS|I/S|P/S|K/S|AB|AS|ASA|GmbH|Ltd\.?|Inc\.?|LLC)$", "", (company or "").strip())
-    parts = (_file_part(x) for x in (p.get("name") or "Application", word, company))
-    return "_".join(x for x in parts if x)[:150].rstrip("_-") + f".{ext}"
+    return plain_name(p.get("name") or "Application", word, company, ext=ext)
+
+
+def plain_name(*parts: str | None, ext: str) -> str:
+    """The parts as one file name the way filename() makes it: Jonas_Henriksen_Eksamensbevis.pdf."""
+    words = (_file_part(x or "") for x in parts)
+    return "_".join(x for x in words if x)[:150].rstrip("_-") + f".{ext}"
 
 
 # ---------------------------------------------------------------------------------------

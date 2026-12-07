@@ -24,7 +24,7 @@ from . import config, db
 # The tables that hold your data. Not here: passages and embeddings (rebuilt from documents and facts), the model-call
 # log, the task queue and sync bookkeeping.
 TRACKED = ("settings", "documents", "facts", "companies", "sources", "jobs", "applications", "app_versions", "events",
-           "watched_folders", "todos", "cv_bases", "fact_suggestions")
+           "watched_folders", "todos", "cv_bases", "fact_suggestions", "attachments")
 UNTRACKED_SETTINGS = ("state", "views")  # bookkeeping the scheduler rewrites every minute; how lists are shown
 
 NOUNS = {"settings": ("setting", "settings"), "documents": ("document", "documents"), "facts": ("fact", "facts"),
@@ -32,7 +32,7 @@ NOUNS = {"settings": ("setting", "settings"), "documents": ("document", "documen
          "applications": ("application", "applications"), "app_versions": ("saved draft", "saved drafts"),
          "events": ("timeline event", "timeline events"), "watched_folders": ("watched folder", "watched folders"),
          "todos": ("to-do", "to-dos"), "cv_bases": ("base CV", "base CVs"),
-         "fact_suggestions": ("suggested change", "suggested changes")}
+         "fact_suggestions": ("suggested change", "suggested changes"), "attachments": ("attachment", "attachments")}
 NAME_FIELDS = ("title", "name", "filename", "label", "subject", "key", "summary", "type", "url")
 
 KEEP_AUTOMATIC_DAYS = 90  # your own changes are kept for good

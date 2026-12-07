@@ -442,6 +442,20 @@ MIGRATIONS: list[str] = [
     ALTER TABLE sources ADD COLUMN known_links TEXT;
     ALTER TABLE sources ADD COLUMN unread_links TEXT;
     """,
+    # 23: attachments (attachments.py): diplomas, certificates and references you send along, kept as uploaded
+    """
+    CREATE TABLE IF NOT EXISTS attachments (
+      id           INTEGER PRIMARY KEY,
+      title        TEXT NOT NULL,
+      filename     TEXT NOT NULL,
+      stored_name  TEXT NOT NULL,
+      ext          TEXT NOT NULL,
+      sha256       TEXT UNIQUE,
+      language     TEXT NOT NULL DEFAULT '',   -- '' every letter | da | en
+      position     INTEGER NOT NULL DEFAULT 0,
+      created_at   TEXT NOT NULL
+    );
+    """,
 ]
 
 
