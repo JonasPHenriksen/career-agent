@@ -154,6 +154,12 @@ def attach(conn: sqlite3.Connection) -> None:
             conn.execute(f"CREATE TEMP TRIGGER history_{table}_{name} {sql}")
 
 
+def detach(conn: sqlite3.Connection) -> None:
+    """Take this connection's recording triggers off, for a migration (db.init attaches them again after)."""
+    for (name,) in conn.execute("SELECT name FROM sqlite_temp_master WHERE type = 'trigger' AND name GLOB 'history_*'").fetchall():
+        conn.execute(f"DROP TRIGGER IF EXISTS temp.{_q(name)}")
+
+
 # ---------------------------------------------------------------------------------------
 # Reading the history
 # ---------------------------------------------------------------------------------------

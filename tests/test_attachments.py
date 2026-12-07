@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from pypdf import PdfWriter
 
-from career_agent import attachments, history
+from career_agent import attachments, db, history
 from career_agent.web.app import app
 
 from .test_web import _seed
@@ -74,6 +74,18 @@ def test_each_attachment_is_its_own_button_on_the_send_step(fake):
     page = c.get(f"/applications/{app_id}?tab=send").text
     assert "<span>Reference from Trendhim</span>" in page, "the name you give it is the button's"
     assert page.index(f"/attachments/{reference['id']}/file") < page.index(f"/attachments/{diploma['id']}/file")
+
+
+def test_a_migration_can_drop_a_column_the_history_triggers_name(fake):
+    """A live database's connection has History's triggers on before it migrates (attachments.language, 2026-12-07)."""
+    conn = db.connect()
+    conn.execute("ALTER TABLE attachments ADD COLUMN language TEXT NOT NULL DEFAULT ''")
+    conn.execute("PRAGMA user_version = 23")
+    history.attach(conn)  # as when the app starts on yesterday's database: the triggers name the column
+    db.init()
+    assert "language" not in [r["name"] for r in db.q("PRAGMA table_info(attachments)")]
+    att_id, _ = attachments.add("Diploma.pdf", _pdf())
+    assert db.q1("SELECT 1 FROM changes WHERE tbl = 'attachments' AND row_key = ?", (att_id,)), "and History records again"
 
 
 def test_a_removed_attachment_comes_back_with_undo(fake):

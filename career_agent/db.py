@@ -488,9 +488,11 @@ def init() -> None:
     conn = connect()
     conn.executescript(SCHEMA)
     version = conn.execute("PRAGMA user_version").fetchone()[0]
-    for n, script in enumerate(MIGRATIONS, start=1):
-        if version < n:
-            conn.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {n};\nCOMMIT;")
+    pending = [(n, script) for n, script in enumerate(MIGRATIONS, start=1) if version < n]
+    if pending:
+        history.detach(conn)  # SQLite won't drop or rename a column that the recording triggers name
+    for n, script in pending:
+        conn.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {n};\nCOMMIT;")
     history.attach(conn)  # again, now that every table and column exists
 
 
