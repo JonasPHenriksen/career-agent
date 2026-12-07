@@ -208,6 +208,27 @@ def test_a_teaser_whose_page_says_the_ad_is_gone_is_marked_gone_not_waiting_for_
     assert not any(c[2] is jobs.PARSE_SCHEMA for c in fake.calls), "nothing to read: no model"
 
 
+def test_a_card_saying_the_ad_has_expired_is_marked_gone_though_it_is_long_enough_to_read(fake, monkeypatch):
+    # 2026-12-07: five Jobindex cards read again all said "Annoncen er udløbet!", with 2,400 characters around it.
+    card = ("<p>Jobannonce: Senior .NET Developer</p><p>Annoncen er udløbet!</p><p>"
+            + "Vil du udvikle software til vores forretning? Vis interesse. Del annoncen. " * 20 + "</p>")
+
+    class Page:
+        text, url, headers = card, "https://www.jobindex.dk/vis-job/h9", {"content-type": "text/html"}
+
+    monkeypatch.setattr(fetch, "ad_page", lambda url: Page())
+    base = fake.answer
+    fake.answer = lambda s, u, schema: ({**base(s, u, schema), "is_job_ad": False} if schema is jobs.PARSE_SCHEMA
+                                        else base(s, u, schema))
+    job_id = db.insert("jobs", {"url": "https://www.jobindex.dk/vis-job/h9", "title": "Senior .NET Developer",
+                                "company_name": "Havbro", "description": "Fra feedet.", "status": "new",
+                                "parse_status": "pending", "source_id": None, "created_at": db.now(),
+                                "updated_at": db.now()})
+    assert jobs.parse(job_id) == {"title": "Senior .NET Developer", "skipped": "ad gone"}
+    job = jobs.get(job_id)
+    assert job["gone_at"] and "Annoncen er udløbet" in job["check_note"] and jobs.needs_text(job) is None
+
+
 def test_failed_reads_that_wait_for_a_paste_or_are_gone_stay_off_the_failed_work_box(fake):
     import json
 

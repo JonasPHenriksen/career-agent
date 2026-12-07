@@ -268,6 +268,20 @@ def _iso_date(value: str | None) -> str | None:
         return None
 
 
+def _gone_by_its_page(job: dict, seen) -> bool:
+    """The ad check's rules on the page just read (fetch.AdRead): when it says the ad is gone, the job is marked gone
+    and True is returned."""
+    from . import adcheck
+
+    state, note = adcheck._judge(job["url"], seen.url, seen.html, job["title"])
+    if state != "gone":
+        return False
+    db.update("jobs", job["id"], {"parse_status": "error", "parse_error": f"The ad is gone: {note}.",
+                                  "gone_at": job["gone_at"] or db.now(), "checked_at": db.now(),
+                                  "check_note": note[:300]})
+    return True
+
+
 def parse(job_id: int, use_text: bool = False) -> dict:
     job = get(job_id)
     if not job:
@@ -305,13 +319,7 @@ def parse(job_id: int, use_text: bool = False) -> dict:
         # Too little to read: before asking you to paste the ad, see whether the page says it's gone (the ad check's
         # rules, on the page just read). 2026-11-30: 12 dead ads (Jobbank, LEGO's Workday, HR-Manager) waited for a
         # paste as "only a teaser" or "no text found".
-        from . import adcheck
-
-        state, note = adcheck._judge(job["url"], seen.url, seen.html, job["title"])
-        if state == "gone":
-            db.update("jobs", job_id, {"parse_status": "error", "parse_error": f"The ad is gone: {note}.",
-                                       "gone_at": job["gone_at"] or db.now(), "checked_at": db.now(),
-                                       "check_note": note[:300]})
+        if _gone_by_its_page(job, seen):
             return {"title": job["title"], "skipped": "ad gone"}
     if not text and not jsonld:
         msg = "No text found on the page (it may need JavaScript). Paste the ad text instead."
@@ -366,6 +374,10 @@ def parse(job_id: int, use_text: bool = False) -> dict:
         db.update("jobs", job_id, {"parse_status": "error", "parse_error": "An open-application page, not a job ad."})
         return {"not_a_job_ad": True, "open_application": True}
     if not d["is_job_ad"] and not jsonld:
+        # A page that isn't an ad may be one saying the ad has expired: Jobindex keeps its card up with "Annoncen er
+        # udløbet!", long enough to pass the rule above (2026-12-07: five cards read again, all expired).
+        if seen is not None and _gone_by_its_page(job, seen):
+            return {"title": job["title"], "skipped": "ad gone"}
         msg = "This page doesn't look like a single job ad. Open the specific ad, or paste its text."
         db.update("jobs", job_id, {"parse_status": "error", "parse_error": msg,
                                    "title": job["title"] or page_title or None})
