@@ -329,7 +329,8 @@ def _settled(finding: dict, at: str) -> str | None:
         return "set aside as a repeat"
     if j["status"] in ("filtered", "dismissed"):
         return "set aside since"
-    if all(i["field"] == "fit_summary" for i in finding["issues"]) and (j["scored_at"] or "") > at:
+    if (finding["issues"] and all(i["field"] == "fit_summary" for i in finding["issues"])  # none: not about the fit
+            and (j["scored_at"] or "") > at):
         return "scored again since"
     if (not finding.get("full_ad", True) and not finding["issues"] and finding.get("chars")
             and (j["chars"] or 0) >= WHOLE_AD_GROWTH * finding["chars"]):

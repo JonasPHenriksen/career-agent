@@ -184,8 +184,8 @@ def test_a_weekly_finding_that_wasnt_the_whole_ad_is_settled_once_the_whole_ad_i
     settings.update("state", {"audit": {"at": at, "checked": 20, "findings": [
         {"job_id": card, "title": "Card", "full_ad": False, "issues": [], "chars": 1600}]}})
     assert health.audit_result()["findings"][0]["settled"] is None
-    db.update("jobs", card, {"description": "Jobindex' kort. " * 102})  # read again: the same card
-    assert health.audit_result()["findings"][0]["settled"] is None, "the same card again settles nothing"
+    db.update("jobs", card, {"description": "Jobindex' kort. " * 102, "scored_at": db.now()})  # the same card again
+    assert health.audit_result()["findings"][0]["settled"] is None, "read and scored from the same card: not settled"
     db.update("jobs", card, {"description": "Hele annoncen fra arbejdsgiverens side. " * 80})
     assert health.audit_result()["findings"][0]["settled"] == "read again since: the whole ad is there now"
     assert not any(l.startswith("weekly check") for l in health.summary())
