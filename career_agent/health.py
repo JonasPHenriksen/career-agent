@@ -309,12 +309,18 @@ def audit_due() -> bool:
     return not last or db.parse_ts(db.now()) - last > timedelta(days=AUDIT_DAYS)
 
 
+WHOLE_AD_GROWTH = 1.25  # a new reading with this much more text than the checked one is the whole ad, not the card
+
+
 def _settled(finding: dict, at: str) -> str | None:
     """Why a finding of the weekly check no longer needs you, or None while it still does: its job is gone or set
     aside since, or (a fit summary) the job was scored again since. A wrong field on a job still in your list stays
     open until the next check (2026-11-30: a week-old "16 of 20 read wrong" stayed on Today after all 16 were
-    settled: 9 scored again without place, 7 set aside)."""
-    j = db.q1("SELECT status, gone_at, duplicate_of, scored_at FROM jobs WHERE id = ?", (finding["job_id"],))
+    settled: 9 scored again without place, 7 set aside). "Not the whole ad" with nothing else wrong is settled once
+    the ad is read again with clearly more text than was checked (`chars`; 2026-12-07: Jobindex's card for a
+    Søstrene Grene ad, before the reader opened the employer's page in the browser)."""
+    j = db.q1("SELECT status, gone_at, duplicate_of, scored_at, length(description) AS chars FROM jobs WHERE id = ?",
+              (finding["job_id"],))
     if not j:
         return "the job is deleted"
     if j["gone_at"]:
@@ -325,6 +331,9 @@ def _settled(finding: dict, at: str) -> str | None:
         return "set aside since"
     if all(i["field"] == "fit_summary" for i in finding["issues"]) and (j["scored_at"] or "") > at:
         return "scored again since"
+    if (not finding.get("full_ad", True) and not finding["issues"] and finding.get("chars")
+            and (j["chars"] or 0) >= WHOLE_AD_GROWTH * finding["chars"]):
+        return "read again since: the whole ad is there now"
     return None
 
 
@@ -375,7 +384,7 @@ def audit(n: int = AUDIT_JOBS) -> dict:
         issues = [i for i in r.data.get("issues") or [] if i.get("field") in AUDIT_FIELDS]
         if issues or not r.data.get("full_ad", True):
             findings.append({"job_id": job["id"], "title": job["title"] or job["url"], "full_ad": r.data.get("full_ad", True),
-                             "issues": issues})
+                             "issues": issues, "chars": len(job["description"] or "")})
     runs = (settings.get("state").get("audit_runs") or [])[-11:] + [{"at": db.now(), "checked": checked,
                                                                        "with_issues": len(findings)}]
     result = {"at": db.now(), "checked": checked, "findings": findings}

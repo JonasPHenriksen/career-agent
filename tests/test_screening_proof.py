@@ -94,6 +94,26 @@ def test_looking_again_at_a_hidden_repeat_brings_another_job_back(fake):
     assert back["duplicate_of"] is None and back["status"] == "new", "screened like a new listing, and kept"
 
 
+def test_looking_again_at_a_repeat_whose_original_has_gone_still_compares_the_two(fake):
+    # 2026-12-06: DSV's IT Specialist came back as "another job" because its original had gone three days before:
+    # confirm_repeat skips a gone original, and the proof took that for the model saying "different".
+    _facts()
+    _answers(fake, first={"Udvikler"}, second=set())
+    a, b = sources.add("A", "https://a.example/feed", kind="rss"), sources.add("B", "https://b.example/feed", kind="rss")
+    sources._screen_and_store([_listing(1)], a)
+    fake.same_job = 1
+    sources._screen_and_store([_listing(2)], b)
+    original = db.q1("SELECT * FROM jobs WHERE url = 'https://board.example/1'")
+    copy = db.q1("SELECT * FROM jobs WHERE url = 'https://board.example/2'")["id"]
+    db.update("jobs", original["id"], {"gone_at": db.now()})
+    asked = sum(1 for c in fake.calls if c[2] is jobs.SAME_JOB_SCHEMA)
+    assert jobs.confirm_repeat({"title": "Udvikler", "company_name": "Havbro", "text": "x"}, original) is None, \
+        "a new copy of a gone ad still stands on its own"
+    assert jobs.recheck_repeat(copy) == "same"
+    assert sum(1 for c in fake.calls if c[2] is jobs.SAME_JOB_SCHEMA) == asked + 1, "the model compared them"
+    assert db.q1("SELECT duplicate_of FROM jobs WHERE id = ?", (copy,))["duplicate_of"] == original["id"]
+
+
 def test_the_weekly_proof_reads_screened_out_listings_and_brings_back_a_miss(fake, monkeypatch):
     _facts()
     settings.update("profile", {"city": "København", "max_km": "50"})

@@ -139,6 +139,24 @@ def test_every_ad_is_read_as_the_browser_shows_it_not_only_when_the_plain_page_i
     assert asked == [("https://havbro.example/job/1", {"ad": True})], "opened once, as one ad: no next pages"
 
 
+def test_a_board_teaser_leading_to_a_page_built_in_the_browser_is_read_from_that_page(plain, shown):
+    # 2026-12-07: Jobindex's card for a Søstrene Grene ad leads to contactrh.com, which gives the plain fetch a
+    # nearly empty page, so the card won; 27 open jobs had been read from the card.
+    wrapper, employer = "https://www.jobindex.dk/vis-job/h1720543", "https://ats.example/jobs/44600891"
+    card = ("<h1>Senior IT Supporter</h1><p>" + "Brænder du for IT-support? Vis interesse. Del annoncen. " * 30
+            + f'</p><a class="seejobdesktop" href="{employer}">Se jobbet</a>')
+    plain[wrapper], plain[employer] = card, "<div id='app'></div>"
+    shown[wrapper] = card
+    shown[employer] = "<h1>Senior IT Supporter</h1><p>" + "Du skal supportere vores butikker og kontorer. " * 60 + "</p>"
+    seen = fetch.read_ad(wrapper)
+    assert seen.url == employer and seen.browser and "supportere vores butikker" in seen.text
+    assert "Brænder du for IT-support" not in seen.text
+
+    shown[employer] = "<p>Accepter cookies.</p>"  # the employer's page shows next to nothing in the browser too
+    seen = fetch.read_ad(wrapper)
+    assert seen.url == wrapper and "Brænder du for IT-support" in seen.text, "then the card is still the best there is"
+
+
 def test_a_browser_page_showing_much_less_than_the_plain_one_isnt_used(monkeypatch):
     class Page:
         text = "<h1>Udvikler</h1><p>" + "Vi søger en udvikler. " * 60 + "</p>"

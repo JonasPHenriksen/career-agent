@@ -407,10 +407,13 @@ def _is_html(resp: httpx2.Response) -> bool:
 def ad_page(url: str) -> httpx2.Response:
     """Fetch the page that holds the full ad: follows a job board's teaser page on to the real ad (at most two
     hops). If following fails or gives less text, the page we started from is returned. The caller keeps its own
-    URL; only the text comes from here. `.board_place` is the place a page on the way named (board_location)."""
+    URL; only the text comes from here. `.board_place` is the place a page on the way named (board_location);
+    `.onward` the page a board's teaser led on to that was kept out because it gave less text to the plain fetch
+    (read_ad opens it in the browser), else None."""
     best = cur = get(url)  # a failure on the first page is a real failure and is raised
     best_len = len(html_to_text(best.text)[1]) if _is_html(best) else 0
     seen = {url, str(best.url)}
+    onward = None
     # The job board's page often names the place outside the ad (Jobindex's card), and the page the ad itself is on
     # often doesn't: keep the first place found on the way (2026-11-28: following on to the employer lost it).
     place = board_location(cur.text) if _is_html(cur) else ""
@@ -424,7 +427,12 @@ def ad_page(url: str) -> httpx2.Response:
         seen.add(nxt)
         try:
             cur = get(nxt)
-        except FetchError:
+        except FetchError as e:
+            if e.robots and onward is None and _is_wrapper(str(best.url)):
+                # Sent on to an address robots forbid the plain fetch. The browser may land on an allowed page, and it
+                # asks robots there too (2026-12-07: Søstrene Grene's contactrh.com link went to career55.sapsf.eu
+                # plainly, to career.sostrenegrene.com in the browser).
+                onward = nxt
             break
         seen.add(str(cur.url))
         if not _is_html(cur):
@@ -433,7 +441,10 @@ def ad_page(url: str) -> httpx2.Response:
         n = len(html_to_text(cur.text)[1])
         if n > best_len:
             best, best_len = cur, n
+        elif onward is None and _is_wrapper(str(best.url)):
+            onward = str(cur.url)  # less text plainly: often a page built in the browser, not a worse page
     best.board_place = place
+    best.onward = onward
     return best
 
 
@@ -478,7 +489,17 @@ def read_ad(url: str) -> AdRead:
         out.html = plain_html
         out.title, out.text = html_to_text(plain_html)
         out.board = getattr(resp, "board_place", "") or board_location(plain_html)
-    shown = browser.render(out.url, ad=True)
+    shown = None
+    onward = getattr(resp, "onward", None) if resp is not None else None
+    if onward and _is_wrapper(out.url):
+        # The board's teaser was kept because the employer's page it leads to gave the plain fetch less text, as a
+        # page built in the browser does. Open that page in the browser instead (2026-12-07: Søstrene Grene's ads on
+        # contactrh.com; 27 open jobs had been read from Jobindex's card, one scored 74 from 561 characters).
+        there = browser.render(onward, ad=True)
+        if there and len(html_to_text(there[1])[1]) >= SHOWN_SHARE * len(out.text):
+            shown, plain_html = there, ""  # its own JobPosting data, not the teaser's
+    if shown is None:
+        shown = browser.render(out.url, ad=True)
     if shown:
         title, text = html_to_text(shown[1])
         if len(text) >= SHOWN_SHARE * len(out.text):

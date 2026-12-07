@@ -171,6 +171,24 @@ def test_the_towns_data_checks_found_missing_are_measured(fake):
         assert r["town"] == "Nykøbing Sjælland" and r["km"] > 120, written
     for other in ("Nykøbing Mors", "Nykøbing Falster"):
         assert places.reach(other, "Horsens")["town"] == other, "the other Nykøbings stay themselves"
+    for written in ("Nørre Åby", "Nørre Aaby", "5580 Nørre Aaby", "Nr. Åby"):  # 2026-12-07, Compacttilt
+        r = places.reach(written, "Horsens", 50)
+        assert r["town"] == "Nørre Åby" and 50 < r["km"] < 55 and r["inside"] is False, (written, r)
+
+
+def test_a_weekly_finding_that_wasnt_the_whole_ad_is_settled_once_the_whole_ad_is_read(fake):
+    settings.update("profile", {"city": "Horsens", "max_km": "50"})
+    card = _job("Card", "Aarhus C", 35)
+    db.update("jobs", card, {"description": "Jobindex' kort. " * 100})
+    at = db.days_ago(1)
+    settings.update("state", {"audit": {"at": at, "checked": 20, "findings": [
+        {"job_id": card, "title": "Card", "full_ad": False, "issues": [], "chars": 1600}]}})
+    assert health.audit_result()["findings"][0]["settled"] is None
+    db.update("jobs", card, {"description": "Jobindex' kort. " * 102})  # read again: the same card
+    assert health.audit_result()["findings"][0]["settled"] is None, "the same card again settles nothing"
+    db.update("jobs", card, {"description": "Hele annoncen fra arbejdsgiverens side. " * 80})
+    assert health.audit_result()["findings"][0]["settled"] == "read again since: the whole ad is there now"
+    assert not any(l.startswith("weekly check") for l in health.summary())
 
 
 def test_a_weekly_finding_settled_since_no_longer_counts_as_a_hole(fake):

@@ -56,13 +56,34 @@ def test_board_wrapper_without_button_uses_headline_link(monkeypatch):
 def test_failed_follow_falls_back_to_the_wrapper(monkeypatch):
     html = teaser('<a class="seejobdesktop" href="https://gone.example/ad">Se jobbet</a>')
     serve(monkeypatch, {WRAPPER: html})
-    assert str(fetch.ad_page(WRAPPER).url) == WRAPPER
+    r = fetch.ad_page(WRAPPER)
+    assert str(r.url) == WRAPPER and r.onward is None, "nothing reached: nothing for the browser to open"
 
 
 def test_follow_that_gives_less_text_keeps_the_wrapper(monkeypatch):
     html = teaser('<a class="seejobdesktop" href="https://x.example/ad">Se jobbet</a>', text="Teaser. " * 100)
     serve(monkeypatch, {WRAPPER: html, "https://x.example/ad": "<html><body><p>Cookies</p></body></html>"})
-    assert str(fetch.ad_page(WRAPPER).url) == WRAPPER
+    r = fetch.ad_page(WRAPPER)
+    assert str(r.url) == WRAPPER
+    assert r.onward == "https://x.example/ad", "remembered: read_ad opens it in the browser"
+
+
+def test_follow_sent_on_to_an_address_robots_forbid_is_left_to_the_browser(monkeypatch):
+    html = teaser('<a class="seejobdesktop" href="https://ats.example/jobs/1">Se jobbet</a>', text="Teaser. " * 100)
+
+    def get(url, timeout=25):
+        if url == WRAPPER:
+            return Page(url, html)
+        if url == "https://ats.example/jobs/1":  # its redirect goes somewhere robots forbid
+            raise fetch.FetchError("career.example doesn't let robots read this page.", robots=True)
+        raise fetch.FetchError("Too slow.")
+
+    monkeypatch.setattr("career_agent.fetch.get", get)
+    r = fetch.ad_page(WRAPPER)
+    assert str(r.url) == WRAPPER and r.onward == "https://ats.example/jobs/1", "the browser asks robots where it lands"
+
+    html = teaser('<a class="seejobdesktop" href="https://slow.example/ad">Se jobbet</a>', text="Teaser. " * 100)
+    assert fetch.ad_page(WRAPPER).onward is None, "a page that failed for another reason isn't opened in the browser"
 
 
 def test_first_page_failure_is_still_an_error(monkeypatch):

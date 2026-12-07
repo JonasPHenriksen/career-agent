@@ -962,7 +962,7 @@ def _ad_for_model(n: str, job: dict, max_chars: int = 5000) -> str:
 CONFIRM_TEXT_CHARS = 1500  # a copy known by less text than this has its ad fetched before it's compared
 
 
-def confirm_repeat(copy: dict, original: dict | None) -> str | None:
+def confirm_repeat(copy: dict, original: dict | None, compare_anyway: bool = False) -> str | None:
     """Why a model is certain `copy` is the same opening as `original`, or None: then both stay. The rules (same
     employer and title, same place, near-same text) only suggest a repeat, since one employer often uses one title
     or one template for several towns, teams or levels, and hiding a different job costs far more than showing a
@@ -970,11 +970,13 @@ def confirm_repeat(copy: dict, original: dict | None) -> str | None:
 
     A job the app set aside itself (too far, screened out) or that is gone hides nothing: the copy may say more, so it
     is judged on its own. One you said is not for you still counts. `copy` needs title, company_name, location and
-    description (or text); with a url and only a teaser, its ad is fetched first."""
+    description (or text); with a url and only a teaser, its ad is fetched first. compare_anyway=True compares with
+    such an original too: for asking whether an earlier judgment was right (recheck_repeat)."""
     if not original:
         return None
     orig = db.q1("SELECT * FROM jobs WHERE id = ?", (original["id"],)) or original
-    if (orig.get("status") == "filtered" or orig.get("gone_at")) and orig.get("status") != "dismissed":
+    if not compare_anyway and (orig.get("status") == "filtered" or orig.get("gone_at")) \
+            and orig.get("status") != "dismissed":
         return None
     text = copy.get("description") or copy.get("text") or ""
     if len(text) < CONFIRM_TEXT_CHARS and copy.get("url") and copy.get("readable", True) \
@@ -998,14 +1000,16 @@ def confirm_repeat(copy: dict, original: dict | None) -> str | None:
 def recheck_repeat(job_id: int) -> str:
     """Look again at a job set aside as a repeat. "same" when a model, with both ads in full, is certain it is the
     same opening as the job it repeats; otherwise it comes back ("restored") and is screened like a new listing.
-    Jobs you acted on are left alone ("yours")."""
+    Jobs you acted on are left alone ("yours"). The two are compared even when the original has gone or been set
+    aside since: the question is whether hiding the copy was right (2026-12-06: DSV's IT Specialist came back as
+    "another job" because its original had gone three days before, with nothing compared)."""
     job = db.q1("SELECT * FROM jobs WHERE id = ?", (job_id,))
     if not job or not job["duplicate_of"]:
         return "not a repeat"
     if _protected(job):
         return "yours"
     original = db.q1("SELECT * FROM jobs WHERE id = ?", (job["duplicate_of"],))
-    if confirm_repeat({**job, "readable": not job["link_locked"]}, original):
+    if confirm_repeat({**job, "readable": not job["link_locked"]}, original, compare_anyway=True):
         return "same"
     from . import sources
 
