@@ -184,8 +184,14 @@ def test_an_employer_goes_by_one_name_in_the_lists(fake):
     assert companies.best_name(["JN DATA", "JN Data"], "JN DATA") == "JN Data"
     assert companies.best_name(["Lunar", "Lunar ApS", "Lunar ApS"], "Lunar") == "Lunar"
     assert companies.best_name([], "Kamstrup A/S") == "Kamstrup", "no ads yet: its own name, plain"
-    assert companies.plain_name("NRGI (via MOMENT A/S)") == "NRGI (via MOMENT A/S)", "only a legal ending at the end"
+    assert companies.best_name(["VELUX A/S"] * 3 + ["VELUX Group"], "VELUX Group") == "VELUX", "capitals only choose a form"
+    assert companies.best_name(["netIP", "netIP", "NetIP"], "NetIP") == "NetIP", "a tie keeps the name it has"
+    assert companies.plain_name("erwin andersen a/s (rekrutterer for anonym virksomhed)") == \
+        "erwin andersen a/s (rekrutterer for anonym virksomhed)", "there the recruiter comes first"
+    assert companies.plain_name("LEGO Group (1001 LEGO System A/S)") == "LEGO Group (1001 LEGO System A/S)", "only at the end"
+    assert companies.plain_name("NRGI (via MOMENT A/S)") == "NRGI", "a recruiter in brackets isn't the employer"
     assert companies.plain_name("A/S") == "A/S" and companies.plain_name("Terma, A/S") == "Terma"
+    assert companies.plain_name("OK a.m.b.a.") == "OK" and companies.plain_name("Lidl Danmark K/S") == "Lidl Danmark"
 
     cid = companies.upsert("Netcompany A/S")
     assert companies.upsert("Netcompany") == cid

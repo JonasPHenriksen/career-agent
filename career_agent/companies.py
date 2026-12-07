@@ -10,9 +10,15 @@ from statistics import median
 from . import db, settings
 from .llm import jsonutil as J
 
-_ENDINGS = r"a/s|aps|a\.s\.|ab|as|asa|gmbh|ltd|limited|inc|llc|i/s|p/s|plc|oy|bv|nv|sa|ag"
+# Legal endings ("A/S", "ApS", "amba", "a.m.b.a.", "K/S"...) don't tell two companies apart.
+_ENDINGS = r"a/s|aps|a\.s|amba|a\.m\.b\.a|k/s|ivs|ab|as|asa|gmbh|ltd|limited|inc|llc|i/s|p/s|plc|oy|bv|nv|sa|ag"
 _SUFFIX = re.compile(rf"\b({_ENDINGS})\b\.?", re.I)
 _ENDING = re.compile(rf"[\s,]+({_ENDINGS})\.?$", re.I)
+# A recruiter in brackets after the employer: "Vattenfall A/S (via Academic Work Denmark A/S)", "Bizbrains
+# (rekrutteret af Skandinavisk Computer Rekruttering A/S)". The employer is the name before it. Not "(rekrutterer
+# for ...)" or "(on behalf of ...)": there the name before it is the recruiter's.
+_RECRUITER = re.compile(r"\s*\((?:via|rekrutteret|rekruttering|recruited|recruitment|through|gennem)\b[^()]*\)\s*$",
+                        re.I)
 
 
 def norm_name(name: str | None) -> str:
@@ -22,13 +28,18 @@ def norm_name(name: str | None) -> str:
     return re.sub(r"[^\w]+", " ", s).strip()
 
 
+def match_key(name: str | None) -> str:
+    """What every spelling of one company's name has in common: no legal ending, recruiter, capitals or punctuation."""
+    return norm_name(_RECRUITER.sub("", " ".join((name or "").split())))
+
+
 # One company is written differently from ad to ad: "Netcompany" and "Netcompany A/S", "DANFOSS A/S" and "Danfoss".
 # Its one name, the one the Companies page and the lists of jobs and applications show, is the spelling its ads use
 # most, without the legal ending, and in ordinary capitals when any ad writes it so ("KMD" stays KMD). The job and
 # its letter keep the ad's own spelling.
 def plain_name(name: str | None) -> str:
     s = " ".join((name or "").split())
-    return _ENDING.sub("", s).strip(" ,") or s
+    return _ENDING.sub("", _RECRUITER.sub("", s)).strip(" ,") or s
 
 
 def best_name(spellings: list[str], current: str | None = None) -> str:
@@ -37,11 +48,16 @@ def best_name(spellings: list[str], current: str | None = None) -> str:
     names = [plain_name(s) for s in [*spellings, current] if (s or "").strip()]
     if not names:
         return ""
-    names = [n for n in names if not n.isupper()] or names
-    counts = Counter(names)
-    top = max(counts.values())
     now = plain_name(current)
-    return now if counts.get(now) == top else next(n for n in names if counts[n] == top)
+
+    def most(items: list[str], key=lambda n: n) -> str:
+        counts = Counter(key(n) for n in items)
+        top = max(counts.values())
+        return key(now) if counts.get(key(now)) == top else next(key(n) for n in items if counts[key(n)] == top)
+
+    name = most(names, str.casefold)  # the name most ads use, whatever its capitals; then how to write it
+    forms = [n for n in names if n.casefold() == name]
+    return most([n for n in forms if not n.isupper()] or forms)
 
 
 def employer(row: dict) -> str:
@@ -63,14 +79,27 @@ def settle_name(company_id: int | None) -> None:
         db.update("companies", company_id, {"name": name})
 
 
+def _find(key: str) -> dict | None:
+    """The company a name belongs to: the one with that name, or else the one an earlier ad written so was linked
+    to. Companies that were merged (see merge) keep every name their ads used."""
+    cols = "id, name, website, description, location"
+    row = next((r for r in db.q(f"SELECT {cols} FROM companies ORDER BY id") if match_key(r["name"]) == key), None)
+    if row:
+        return row
+    for r in db.q("SELECT company_id, company_name FROM jobs WHERE company_id IS NOT NULL AND company_name IS NOT NULL "
+                  "GROUP BY company_id, company_name ORDER BY MAX(id) DESC"):
+        if match_key(r["company_name"]) == key:
+            return db.q1(f"SELECT {cols} FROM companies WHERE id = ?", (r["company_id"],))
+    return None
+
+
 def upsert(name: str | None, website: str | None = None, description: str | None = None,
            location: str | None = None) -> int | None:
     name = " ".join((name or "").split())[:200]
-    if not name or norm_name(name) in ("", "unknown", "ukendt", "confidential", "fortrolig"):
+    key = match_key(name)
+    if not name or key in ("", "unknown", "ukendt", "confidential", "fortrolig"):
         return None
-    key = norm_name(name)
-    row = next((r for r in db.q("SELECT id, name, website, description, location FROM companies")
-                if norm_name(r["name"]) == key), None)
+    row = _find(key)
     if row:
         patch = {}
         if website and not row["website"]:
@@ -86,6 +115,55 @@ def upsert(name: str | None, website: str | None = None, description: str | None
         "name": name, "website": (website or "")[:300] or None, "description": (description or "")[:1500] or None,
         "location": (location or "")[:200] or None, "created_at": db.now(),
     })
+
+
+def merge(keep_id: int, other_ids: list[int]) -> None:
+    """Make companies that are one employer one company. Their jobs and timeline events move to `keep_id`, and so does
+    open-application state it lacks; what only the others knew (website, notes, your rating, size, colour...) is
+    kept; then the others are removed. The names their ads used still find it (_find). Run it inside history.op so
+    History can undo it (open-application state isn't in History)."""
+    keep = db.q1("SELECT * FROM companies WHERE id = ?", (keep_id,))
+    others = [r for i in dict.fromkeys(other_ids) if i != keep_id
+              and (r := db.q1("SELECT * FROM companies WHERE id = ?", (i,)))]
+    if not keep or not others:
+        return
+    every = [keep, *others]
+    patch: dict = {}
+    for col in ("website", "industry", "location", "description", "user_rating"):
+        if keep[col] in (None, ""):
+            patch[col] = next((o[col] for o in others if o[col] not in (None, "")), None)
+    notes = list(dict.fromkeys((r["notes"] or "").strip() for r in every if (r["notes"] or "").strip()))
+    if len(notes) > 1 or (notes and not (keep["notes"] or "").strip()):
+        patch["notes"] = "\n\n".join(notes)
+    if any(o["blocked"] for o in others):
+        patch["blocked"] = 1
+    sized = [r for r in every if r["size"]]
+    size = next((r for r in sized if r["size_by"] == "you"), sized[0] if sized else None)
+    if size and size is not keep:
+        patch.update(size=size["size"], size_by=size["size_by"], size_note=size["size_note"])
+    brand = next((r for r in every if r["brand_checked_at"]), None)
+    if brand and brand is not keep:
+        patch.update(brand_color=brand["brand_color"], brand_note=brand["brand_note"],
+                     brand_checked_at=brand["brand_checked_at"])
+    patch["created_at"] = min(r["created_at"] for r in every)
+    ids = [o["id"] for o in others]
+    marks = ", ".join("?" * len(ids))
+    target = db.q1("SELECT * FROM open_targets WHERE company_id = ?", (keep_id,))
+    for t in db.q(f"SELECT * FROM open_targets WHERE company_id IN ({marks}) ORDER BY company_id", ids):
+        if not target:
+            db.ex("UPDATE open_targets SET company_id = ? WHERE company_id = ?", (keep_id, t["company_id"]))
+            target = {**t, "company_id": keep_id}
+            continue
+        fill = {k: t[k] for k in ("status", "fit", "fit_at", "job_id", "added") if target[k] is None and t[k] is not None}
+        if fill:
+            db.ex(f"UPDATE open_targets SET {', '.join(f'{k} = ?' for k in fill)} WHERE company_id = ?",
+                  (*fill.values(), keep_id))
+            target.update(fill)
+    db.ex(f"UPDATE jobs SET company_id = ? WHERE company_id IN ({marks})", (keep_id, *ids))
+    db.ex(f"UPDATE events SET company_id = ? WHERE company_id IN ({marks})", (keep_id, *ids))
+    db.ex(f"DELETE FROM companies WHERE id IN ({marks})", ids)  # what's left of their open-application state with them
+    db.update("companies", keep_id, {k: v for k, v in patch.items() if v is not None and v != keep[k]})
+    settle_name(keep_id)
 
 
 def _days(a: str | None, b: str | None) -> float | None:
