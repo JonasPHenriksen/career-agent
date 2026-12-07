@@ -88,6 +88,52 @@ def test_a_career_page_that_says_it_has_no_openings_is_not_a_broken_source(fake,
     assert not [i for c in health.source_checks() for i in c["items"] if i["id"] == sid]
 
 
+def test_a_quiet_page_is_fine_while_every_link_on_it_is_accounted_for(fake, monkeypatch):
+    """2026-12-07: Skanderby showed the same two jobs for three weeks and was called quiet every day."""
+    import re
+    from datetime import datetime, timedelta
+
+    from career_agent import health, jobs
+
+    db.insert("facts", {"category": "skill", "title": "Scrum", "created_at": db.now()})
+    about = '<a href="https://skanderby.example/om">Om os</a>'
+    job = lambda n, title: f'<a href="https://jobs.example/{n}">{title}</a>'
+    page = {"html": about + job(1, "Udvikler") + job(2, "Konsulent")}
+    monkeypatch.setattr(browser, "render", lambda url, **k: (url, page["html"]))
+    base = fake.answer
+    fake.answer = lambda s, u, schema: ({"jobs": [{"n": int(n), "title": t, "company": "Skanderby", "location": ""}
+                                                  for n, t in re.findall(r"^\[(\d+)\] (\w+) → https://jobs\.example/", u, re.M)]}
+                                        if schema is sources.PAGE_SCHEMA else base(s, u, schema))
+    sid = db.insert("sources", {"name": "Skanderby", "kind": "page", "url": "https://skanderby.example/job/",
+                                "interval_minutes": 1440, "created_at": db.now()})
+    quiet = lambda: [i["detail"] for c in health.source_checks() if c["key"] == "source_quiet"
+                     for i in c["items"] if i["id"] == sid]
+
+    assert sources.poll(sid)["listings"] == 2
+    old = (datetime.now() - timedelta(days=health.QUIET_DAYS + 2)).isoformat(timespec="seconds")
+    db.ex("UPDATE jobs SET created_at = ? WHERE source_id = ?", (old, sid))
+    assert sources.poll(sid)["unchanged"] and quiet() == [], "the links it found its jobs among: nothing new was posted"
+
+    page["html"] = about + job(2, "Konsulent")
+    sources.poll(sid)
+    assert quiet() == [], "a job taken down isn't anything new"
+
+    jobs.add_from_url("https://jobs.example/3", title="Tekniker", company="Skanderby", queue=False)
+    page["html"] += job(3, "Tekniker")
+    assert sources.poll(sid)["new"] == 0 and quiet() == [], "a new job the app already had from elsewhere is accounted for"
+
+    page["html"] += '<a href="https://skanderby.example/nyheder/julefrokost">Julefrokost</a>'
+    sources.poll(sid)
+    assert quiet() == [f"last job {old[:10]}; new on its page, not read as a job: "
+                       "https://skanderby.example/nyheder/julefrokost"], "may be a job the reading missed: named"
+
+    page["html"] = about + job(2, "Konsulent") + job(3, "Tekniker")
+    sources.poll(sid)
+    assert quiet() == [], "gone again"
+    db.update("sources", sid, {"last_status": "waiting: the site shows a bot wall; looked at again 2026-12-14"})
+    assert quiet(), "a page that wasn't looked at can't say nothing new was posted"
+
+
 def test_a_job_list_names_the_place_on_each_card(fake):
     html = ("<ul><li><a href='/job/1'>Senior MuleSoft Integration Developer</a><p>Software, Data &amp; Digital</p><p>Kolding</p></li>"
             "<li><a href='/job/2'>Senior Mechanical Engineer</a><p>Mechanical Engineering</p><p>Chennai</p></li>"

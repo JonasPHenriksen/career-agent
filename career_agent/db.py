@@ -436,6 +436,12 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE applications ADD COLUMN prep_before TEXT;
     """,
+    # 22: a page source's links the app has accounted for, and the ones new since that weren't read as jobs
+    # (sources._accounted_links), so a page that has posted nothing new isn't called quiet (health.source_checks)
+    """
+    ALTER TABLE sources ADD COLUMN known_links TEXT;
+    ALTER TABLE sources ADD COLUMN unread_links TEXT;
+    """,
 ]
 
 

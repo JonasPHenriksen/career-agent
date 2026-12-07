@@ -203,9 +203,24 @@ _LISTINGS = re.compile(r"^(\d+) listings")
 def _still_listing(s: dict) -> bool:
     """A feed or job-list API whose last run still listed jobs is working: quiet then only means nothing new was
     posted (2026-12-03: Epona's feed listed the same two openings as its own career page, three weeks on). A page
-    can look the same while its reading misses the jobs, so pages stay in the quiet check."""
+    can look the same while its reading misses the jobs, so a page needs its links accounted for instead
+    (_nothing_new_on_page)."""
     m = _LISTINGS.match(s["last_status"] or "")
     return s["kind"] in ("rss", "workday") and bool(m) and int(m.group(1)) > 0
+
+
+def _nothing_new_on_page(s: dict) -> bool:
+    """A page whose last look found every link on it accounted for (sources._accounted_links): there when it last
+    found jobs, or read as a job since. Quiet then only means nothing new was posted (2026-12-07: Skanderby's two
+    jobs). A page waiting for its site, or for a read, wasn't looked at, so it stays in."""
+    return (s["kind"] in ("page", "career") and s["known_links"] is not None and s["unread_links"] == db.jdump([])
+            and not (s["last_status"] or "").startswith("waiting"))
+
+
+def _quiet_detail(s: dict) -> str:
+    unread = json.loads(s["unread_links"] or "[]")
+    more = f" and {len(unread) - 1} more" if len(unread) > 1 else ""
+    return f"last job {s['last_job'][:10]}" + (f"; new on its page, not read as a job: {unread[0]}{more}" if unread else "")
 
 
 def _source_item(s: dict, detail: str) -> dict:
@@ -234,9 +249,9 @@ def source_checks() -> list[dict]:
                    for m in [_LISTINGS.match(s["last_status"] or "")] if m and m.group(1) == "0"]},
         {"key": "source_quiet", "label": "A source gone quiet", "why": f"It found jobs before, but none in "
          f"{QUIET_DAYS} days. It may be broken, or just not worth keeping.",
-         "items": [_source_item(s, f"last job {s['last_job'][:10]}") for s in srcs
+         "items": [_source_item(s, _quiet_detail(s)) for s in srcs
                    if s["last_job"] and s["last_job"] < quiet_since and s["last_status"] != "error"
-                   and not _still_listing(s)]},
+                   and not _still_listing(s) and not _nothing_new_on_page(s)]},
         {"key": "source_fields", "label": "New jobs arrive without a place or employer", "why": "More than half of "
          f"this source's jobs from the last {FIELDS_DAYS} days lack one: the part that reads it likely broke.",
          "items": [_source_item(s, f"{empty[s['id']][1]} of {empty[s['id']][0]}") for s in srcs

@@ -131,12 +131,35 @@ def pick_jobs(links: list[dict], header: str, system: str = PAGE_SYSTEM) -> list
 PAGE_READS_PER_DAY = 60  # the model picking job links off pages that changed, across all page and career sources
 
 
+def _link_urls(html: str, page_url: str) -> list[str]:
+    return sorted({link["url"] for link in fetch.page_links(html, page_url, limit=1000)})
+
+
 def page_signature(html: str, page_url: str) -> str:
     """What a page's links are, as one short string: the same links, the same jobs."""
     import hashlib
 
-    urls = sorted({link["url"] for link in fetch.page_links(html, page_url, limit=1000)})
-    return hashlib.sha1("\n".join(urls).encode()).hexdigest()
+    return hashlib.sha1("\n".join(_link_urls(html, page_url)).encode()).hexdigest()
+
+
+def _accounted_links(src: dict, html: str, page_url: str, picked: set[str], moved: bool) -> dict:
+    """The links on a page the app has accounted for, and the ones new since that weren't read as jobs.
+
+    Taking the same links to mean the same jobs (page_signature), a page whose links are all accounted for (there
+    before, or read as jobs) has posted nothing new, however long it has been quiet. A new link the reading didn't
+    take for a job may be a job it missed, so it keeps the page in Data checks' quiet check, named there
+    (2026-12-07: Skanderby showed the same two jobs for three weeks and was called quiet every day). The count
+    starts at the first read that finds jobs, and again when the page moves to a new address."""
+    import json
+
+    links = {fetch.canonical_url(u) for u in _link_urls(html, page_url)}
+    known = None if moved or src.get("known_links") is None else set(json.loads(src["known_links"]))
+    if known is None and not picked:
+        return {}
+    unread = sorted(links - (links if known is None else known) - picked)
+    if unread:
+        return {"unread_links": db.jdump(unread)}
+    return {"known_links": db.jdump(sorted(links)), "unread_links": db.jdump([])}
 
 
 def collect_site(url: str) -> bool:
@@ -556,7 +579,7 @@ def poll(source_id: int) -> dict:
         closed = access.closed(src["url"])
         if closed:  # not knocked on again until the site's next look finds it open
             return _wait_for_site(source_id, closed)
-        resp, html, final, sig = None, "", src["url"], None
+        resp, html, final, sig, picked, moved = None, "", src["url"], None, set(), False
         if src["kind"] == "workday":
             is_feed, items = False, _workday_items(src["url"], src["name"])
         else:
@@ -591,7 +614,7 @@ def poll(source_id: int) -> dict:
                         items = _page_items(html, final)
                         if items:
                             db.update("sources", source_id, {"url": onward})
-                            src = {**src, "url": onward}
+                            src, moved = {**src, "url": onward}, True
                     elif not onward:
                         # The job list is shown in a frame from a recruitment system whose robots rules say no, so
                         # the browser doesn't open it and the page finds nothing, every day (2026-12-01: Dinel's
@@ -607,6 +630,7 @@ def poll(source_id: int) -> dict:
                                 "then.")})
                             return {"skipped": "switched off: its job list comes from a site that doesn't let robots "
                                                "read it"}
+                picked = {fetch.canonical_url(it["url"]) for it in items}  # as the page links them
                 if src["kind"] == "career":
                     _employer_links(items, src["url"])
                     _places_from_cards(items, html)
@@ -656,8 +680,11 @@ def poll(source_id: int) -> dict:
             status = "no openings right now (the page says so)"  # not a broken source (health.source_checks)
         elif not listings:
             sig = None  # found nothing: look again next time instead of remembering it (2026-11-30: stuck pages)
-        db.update("sources", source_id, {"last_status": status, "last_error": None, "page_hash": sig,
-                                         "jobs_found": (src["jobs_found"] or 0) + kept})
+        changes = {"last_status": status, "last_error": None, "page_hash": sig,
+                   "jobs_found": (src["jobs_found"] or 0) + kept}
+        if src["kind"] in ("page", "career") and html and not is_feed and not collect_site(final):
+            changes.update(_accounted_links(src, html, final, picked, moved))  # job boards' pages never go quiet
+        db.update("sources", source_id, changes)
         return {"listings": listings, "new": len(fresh), "kept": kept}
     except (fetch.FetchError, llm.LLMError) as e:
         from . import access
