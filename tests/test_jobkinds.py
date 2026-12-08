@@ -379,6 +379,17 @@ def test_drafting_skips_blocked_companies_and_past_deadlines(fake):
     assert jobs.draft_best() == [ids[1], ids[2]]
 
 
+def test_drafting_never_writes_an_open_application(fake):
+    """An employer's "Uopfordret ansøgning" post ranks like any job, but is never drafted automatically."""
+    _facts()
+    settings.update("automation", {"auto_draft": True, "auto_draft_daily_cap": 2})
+    ids = _scored_jobs(fake, [95, 90, 85])
+    db.ex("DELETE FROM tasks")
+    db.update("jobs", ids[0], {"title": "Uopfordret ansøgning, TestHuset"})
+    assert jobs.draft_best() == [ids[1], ids[2]], "the best-ranked is an open application, so the next two"
+    assert not db.q1("SELECT id FROM applications WHERE job_id = ?", (ids[0],))
+
+
 def test_distance_from_home_is_measured_not_guessed(fake):
     from career_agent import places
 

@@ -1192,7 +1192,8 @@ def draft_best() -> list[int]:
     """Draft the highest-ranked open jobs until this many drafts wait for your review (Settings → Automation, 5 by
     default). Drafts you started yourself count too, so with 3 waiting it writes 2, and with 5 or more none.
     There is no minimum score: the best jobs there are get drafted. When jobs tie at the last place, all of them are
-    drafted, even if that makes more than the limit."""
+    drafted, even if that makes more than the limit. An open application (uopfordret ansøgning) is never drafted
+    here, however well it ranks: you press Write for those yourself."""
     a = settings.get("automation")
     if not a.get("auto_draft"):
         return []
@@ -1215,6 +1216,8 @@ def draft_best() -> list[int]:
         if len(best) >= left and job["rank"]["score"] < best[-1]["rank"]["score"]:
             break  # the limit is reached and this one doesn't tie with the last
         if job["urgency"]["long_running"]:  # up for months without a date: you ask them first, then press Write
+            continue
+        if is_open_application(job):  # an employer's "apply unsolicited" post: never drafted on its own (2026-12-08)
             continue
         if adcheck.still_up(job["id"]):  # never write for an ad that's gone
             best.append(job)
