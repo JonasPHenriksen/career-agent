@@ -296,6 +296,8 @@ def parse(job_id: int, use_text: bool = False) -> dict:
         if skip:
             _filter_out(job_id, jobkinds.skip_note(skip[1]))
             return {"title": job["title"], "skipped": skip[1]}
+        if is_open_application(job):  # the listing says it: no opening to read or score
+            return _set_aside_open_page(job_id)
     db.update("jobs", job_id, {"parse_status": "parsing", "parse_error": None})
     page_title, text, jsonld, board = "", job.get("description") or "", None, ""
     final_url, refused, seen = job["url"], "", None
@@ -375,10 +377,9 @@ def parse(job_id: int, use_text: bool = False) -> dict:
             if r.data["is_job_ad"]:
                 d, text, page_title = r.data, shown, shown_title or page_title
                 board = board or fetch.board_location(rendered[1])
-    if not d["is_job_ad"] and not jsonld and _OPEN_APPLICATION.search(f"{job['title'] or ''} {page_title} {d['title'] or ''}"):
-        _filter_out(job_id, "Set aside: an open-application page (send one without an ad), not a job ad.")
-        db.update("jobs", job_id, {"parse_status": "error", "parse_error": "An open-application page, not a job ad."})
-        return {"not_a_job_ad": True, "open_application": True}
+    if ((not d["is_job_ad"] and not jsonld and _OPEN_APPLICATION.search(f"{job['title'] or ''} {page_title} {d['title'] or ''}"))
+            or (may_skip and is_open_application({"title": d["title"]}))):
+        return _set_aside_open_page(job_id)
     if not d["is_job_ad"] and not jsonld:
         # A page that isn't an ad may be one saying the ad has expired: Jobindex keeps its card up with "Annoncen er
         # udløbet!", long enough to pass the rule above (2026-12-07: five cards read again, all expired).
@@ -635,6 +636,19 @@ def _shingles(text: str | None, n: int = 3) -> set[str]:
 SHORT_AD_CHARS = 2500  # below this, an ad may be just a teaser or a company intro shared by different jobs
 _OPEN_APPLICATION = re.compile(r"uopfordret|unsolicited|spontan|open application|åben ansøgning", re.I)
 MIN_AD_CHARS = 600  # below this it is a teaser from a results page (Jobnet's are 153): too little to read or score
+
+
+OPEN_PAGE_NOTE = "Set aside: an open-application page (send one without an ad), not a job ad."
+
+
+def _set_aside_open_page(job_id: int) -> dict:
+    """An employer's "apply unsolicited" post is set aside, never scored, ranked or drafted. From 2026-11-29 that
+    happened only when the model called the page "not a job ad". From 2026-12-08 it also happens when the listing's
+    or the ad's own title says open application, for jobs the app found by itself: 5 had been scored (TestHuset's
+    "Uopfordret ansøgning" on Homerun at 70, and it was drafted). The Open applications page still sees them."""
+    _filter_out(job_id, OPEN_PAGE_NOTE)
+    db.update("jobs", job_id, {"parse_status": "error", "parse_error": "An open-application page, not a job ad."})
+    return {"not_a_job_ad": True, "open_application": True}
 
 
 def is_open_application(job: dict) -> bool:

@@ -122,6 +122,30 @@ def test_an_open_application_page_is_set_aside_not_left_waiting_for_text(fake, m
     assert job["status"] == "filtered" and "open-application page" in job["notes"] and jobs.needs_text(job) is None
 
 
+def test_an_open_application_post_is_set_aside_even_when_it_looks_like_an_ad(fake, monkeypatch):
+    """2026-12-08: TestHuset's "Uopfordret ansøgning" on Homerun read as an ad, was scored 70 and drafted."""
+    from career_agent import sources
+
+    class Page:
+        text, url = "<h1>Unsolicited Application</h1>" + "<p>Vi søger altid dygtige testere.</p>" * 30, "https://e.example/u"
+
+    monkeypatch.setattr(fetch, "ad_page", lambda url: Page())
+    base = fake.answer
+    fake.answer = lambda s, u, schema: ({**base(s, u, schema), "is_job_ad": True, "title": "Unsolicited Application"}
+                                        if schema is jobs.PARSE_SCHEMA else base(s, u, schema))
+    source_id = sources.add("Test", "https://e.example/jobs")
+    listed, _ = jobs.add_from_url("https://e.example/a", source_id=source_id, title="Uopfordret ansøgning, TestHuset",
+                                  queue=False)
+    assert jobs.parse(listed)["open_application"] and not fake.calls, "the listing's title says it: nothing is read"
+    assert jobs.get(listed)["status"] == "filtered" and jobs.get(listed)["fit_score"] is None
+    read, _ = jobs.add_from_url("https://e.example/b", source_id=source_id, title="Job hos TestHuset", queue=False)
+    assert jobs.parse(read)["open_application"], "the ad's own title says it, though the model calls it an ad"
+    assert jobs.get(read)["status"] == "filtered" and not db.q1("SELECT 1 FROM tasks WHERE kind = 'score_job'")
+    yours, _ = jobs.add_from_url("https://e.example/c", title="Unsolicited Application", queue=False)
+    assert "open_application" not in jobs.parse(yours), "one you added by hand is read like any ad"
+    assert jobs.get(yours)["status"] == "new"
+
+
 def test_every_ad_is_read_as_the_browser_shows_it_not_only_when_the_plain_page_is_short(fake, monkeypatch):
     teaser = "<h1>ERP-udvikler</h1><p>" + "Kort teaser om jobbet. " * 40 + "</p>"  # long enough to pass as an ad
 
