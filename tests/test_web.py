@@ -147,31 +147,18 @@ def test_jobs_the_app_could_not_read_say_so_and_point_to_the_paste_box(fake):
     assert "Needs the ad text" not in c.get("/jobs").text, "the tab goes away when there's nothing to paste"
 
 
-def test_the_inbox_shows_job_ads_open_applications_or_both_and_remembers_it(fake):
+def test_the_inbox_has_no_open_applications_filter_and_counts_what_it_lists(fake):
+    """Removed 2026-12-08: open applications live on the Open applications page, and an employer's post for them is
+    set aside when read."""
     def job(title):
         return db.insert("jobs", {"url": f"https://x.example/{title}", "title": title, "company_name": "FinPay",
                                   "status": "new", "parse_status": "parsed", "created_at": db.now()})
-    job("Product Owner"), job("Data Engineer"), job("Søg uopfordret i produktionen i Horsens")
+    job("Product Owner"), job("Data Engineer")
     c = TestClient(app)
     page = c.get("/jobs").text
-    assert all(t in page for t in ("Product Owner", "Data Engineer", "Søg uopfordret")), "both by default"
-    assert 'value="both" aria-pressed="true"' in page and 'Open applications <span class="count">1</span>' in page
-
-    r = c.post("/jobs/inbox-shows", data={"shows": "open", "sort": "newest", "q": "Horsens"}, follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == "/jobs?view=inbox&sort=newest&q=Horsens"
-    page = c.get("/jobs").text  # remembered on the next visit, with no parameter
-    assert "Søg uopfordret" in page and "Product Owner" not in page and "Data Engineer" not in page
-    assert 'Inbox<span class="count">1</span>' in page, "the tab counts what the list shows"
-
-    c.post("/jobs/inbox-shows", data={"shows": "ads"})
-    page = c.get("/jobs").text
-    assert "Product Owner" in page and "Data Engineer" in page and "Søg uopfordret" not in page
-    assert 'Inbox<span class="count">2</span>' in page
-    assert "Søg uopfordret" in c.get("/jobs?view=all").text, "only the inbox is filtered"
-    assert "No job ads in your inbox match your search." in c.get("/jobs?q=Horsens").text
-
-    c.post("/jobs/inbox-shows", data={"shows": "nonsense"})
-    assert 'value="ads" aria-pressed="true"' in c.get("/jobs").text, "an unknown choice changes nothing"
+    assert "Product Owner" in page and "Data Engineer" in page and 'Inbox<span class="count">2</span>' in page
+    assert "inbox-shows" not in page and "Open applications <span" not in page
+    assert "No jobs in your inbox match your search." in c.get("/jobs?q=Horsens").text
 
 
 def test_an_employer_goes_by_one_name_in_the_lists(fake):

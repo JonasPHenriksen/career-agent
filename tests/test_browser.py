@@ -136,8 +136,10 @@ def test_an_open_application_post_is_set_aside_even_when_it_looks_like_an_ad(fak
     source_id = sources.add("Test", "https://e.example/jobs")
     listed, _ = jobs.add_from_url("https://e.example/a", source_id=source_id, title="Uopfordret ansøgning, TestHuset",
                                   queue=False)
-    assert jobs.parse(listed)["open_application"] and not fake.calls, "the listing's title says it: nothing is read"
-    assert jobs.get(listed)["status"] == "filtered" and jobs.get(listed)["fit_score"] is None
+    assert jobs.parse(listed)["open_application"] and not fake.calls, "the listing's title says it: no model"
+    listed_job = jobs.get(listed)
+    assert listed_job["status"] == "filtered" and listed_job["fit_score"] is None
+    assert "dygtige testere" in listed_job["description"], "its page is kept for the Open applications page"
     read, _ = jobs.add_from_url("https://e.example/b", source_id=source_id, title="Job hos TestHuset", queue=False)
     assert jobs.parse(read)["open_application"], "the ad's own title says it, though the model calls it an ad"
     assert jobs.get(read)["status"] == "filtered" and not db.q1("SELECT 1 FROM tasks WHERE kind = 'score_job'")

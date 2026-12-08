@@ -275,9 +275,6 @@ mark.claim-unsupported { border-color: var(--bad); background: var(--bad-soft); 
 .chips { display: flex; flex-wrap: wrap; gap: .35rem; margin: .4rem 0 .6rem; }
 .chip { border: 1px solid var(--border-strong); background: var(--surface-2); border-radius: 999px; padding: .18rem .65rem; font-size: .82rem; cursor: pointer; color: var(--text-2); font: inherit; font-size: .82rem; }
 .chip:hover { border-color: var(--accent); color: var(--accent); }
-.chip.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-.chip .count { color: var(--muted); font-weight: 500; margin-left: .1rem; }
-.shows { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin: -.4rem 0 .8rem; }
 .cv-preview { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 1.4rem 1.6rem; font-size: .93rem; }
 .cv-preview h1 { font-size: 1.15rem; color: var(--accent); }
 .cv-preview h2 { font-size: .82rem; text-transform: uppercase; letter-spacing: .06em; color: var(--accent); border-bottom: 1px solid var(--border); padding-bottom: .2rem; margin-top: 1.1rem; }

@@ -82,9 +82,6 @@ DEFAULTS: dict[str, Any] = {
         "folder": "",  # the agent folder; "" = Agents in the data folder, if it exists
         "use": True,  # put its profile, summaries and style guides into the writing prompts
     },
-    "views": {
-        "inbox_shows": "both",  # what the Jobs inbox lists: "ads" (job ads), "open" (open applications) or "both"
-    },
     "dismissed_facts": [],  # titles of facts you removed for good: reading a document again doesn't bring them back
     "style_guide": "",
     "style_stats": {},

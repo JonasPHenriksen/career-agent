@@ -443,21 +443,8 @@ async def jobs_add(request: Request):
 
 JOB_SORTS = [("best", "Best for you first"), ("score", "Best fit first"), ("urgent", "Most urgent first"),
              ("newest", "Newest first")]
-INBOX_SHOWS = [("ads", "Job ads"), ("open", "Open applications"), ("both", "Both")]  # kept in settings "views"
-
-
-def inbox_shows() -> str:
-    shows = settings.get("views").get("inbox_shows")
-    return shows if shows in dict(INBOX_SHOWS) else "both"
-
-
-@app.post("/jobs/inbox-shows")
-async def jobs_inbox_shows(request: Request):
-    f = await form(request)
-    if f.get("shows") in dict(INBOX_SHOWS):
-        settings.update("views", {"inbox_shows": f["shows"]})
-    keep = [("view", "inbox"), ("sort", f.get("sort") or "best")] + ([("q", f["q"])] if f.get("q") else [])
-    return go("/jobs?" + urlencode(keep))
+# No "open applications" filter here (removed 2026-12-08): an employer's "apply unsolicited" post is set aside when
+# it's read, and only feeds the Open applications page, which is where open applications live.
 
 
 @app.get("/jobs")
@@ -467,8 +454,7 @@ def jobs_list(request: Request, view: str = "inbox", sort: str = "best", q: str 
     sort = {"deadline": "urgent"}.get(sort, sort)
     if sort not in dict(JOB_SORTS):
         sort = "best"
-    shows = inbox_shows()
-    inbox_sql = f"j.status IN ('new', 'shortlisted') AND a.id IS NULL AND {jobs.open_sql()}"
+    inbox_sql =f"j.status IN ('new', 'shortlisted') AND a.id IS NULL AND {jobs.open_sql()}"
     if view == "inbox":
         where.append(inbox_sql)
         params.append(today_s)
@@ -498,9 +484,7 @@ def jobs_list(request: Request, view: str = "inbox", sort: str = "best", q: str 
     rows = db.q(sql, params)  # ranked here, not in SQL: distance and employer size count too (rank.py)
     if view == "needs-text":
         rows = [r for r in rows if jobs.needs_text(r)]
-    if view == "inbox" and shows != "both":  # told by the title, so here rather than in SQL
-        rows = [r for r in rows if jobs.is_open_application(r) == (shows == "open")]
-    rows = (rank.best_first(rows) if sort == "best" else rank.urgent_first(rows) if sort == "urgent"
+    rows =(rank.best_first(rows) if sort == "best" else rank.urgent_first(rows) if sort == "urgent"
             else rank.annotate(rows))[:300]
     today_d = date.today()
     grades: dict = {}
@@ -511,11 +495,9 @@ def jobs_list(request: Request, view: str = "inbox", sort: str = "best", q: str 
         r["badge"] = grades.get(r["company_id"])
         r["f"] = db.jload(r["fit"], {}) or {}
         r["needs_text"] = jobs.needs_text(r)
-    inbox = db.q(f"SELECT j.title FROM jobs j LEFT JOIN applications a ON a.job_id = j.id WHERE {inbox_sql}", (today_s,))
-    n_open = sum(1 for r in inbox if jobs.is_open_application(r))
-    shows_counts = {"ads": len(inbox) - n_open, "open": n_open, "both": len(inbox)}
     counts = {
-        "inbox": shows_counts[shows],  # the tab counts what its list shows
+        "inbox": db.scalar(f"SELECT COUNT(*) FROM jobs j LEFT JOIN applications a ON a.job_id = j.id WHERE {inbox_sql}",
+                           (today_s,)),
         "shortlisted": db.scalar("SELECT COUNT(*) FROM jobs WHERE status = 'shortlisted'"),
         "applying": db.scalar("SELECT COUNT(*) FROM applications"),
         "filtered": db.scalar("SELECT COUNT(*) FROM jobs WHERE status = 'filtered'"),
@@ -528,7 +510,6 @@ def jobs_list(request: Request, view: str = "inbox", sort: str = "best", q: str 
     busy = db.scalar("SELECT COUNT(*) FROM tasks WHERE kind IN ('parse_job', 'score_job', 'poll_source', 'collect_jobs') "
                      "AND status IN ('queued', 'running')") or 0
     return render(request, "jobs.html", rows=rows, view=view, sort=sort, q=q, counts=counts, busy=busy,
-                  shows=shows, inbox_shows=INBOX_SHOWS, shows_counts=shows_counts,
                   sources=db.q("SELECT * FROM sources WHERE kind != 'collect' AND enabled = 1 ORDER BY id"), sorts=JOB_SORTS,
                   searches=collect.searches(), searches_at=collect.last_collected())
 

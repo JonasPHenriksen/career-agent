@@ -65,6 +65,35 @@ def test_drafting_an_open_application_happens_only_on_a_click_and_once(fake):
     assert "ERP-udvikler" not in [e["name"] for e in openapps.employers()] and jobs.get(job["id"])
 
 
+def test_an_employers_own_open_application_post_goes_into_the_fit_check_and_the_letter(fake, monkeypatch):
+    """2026-12-08: such posts are set aside from the job list, and used here with the rest known about the employer."""
+    from career_agent import fetch
+
+    settings.update("profile", {"city": "Horsens"})
+    cid = _ad("Havbro", "ERP-udvikler", "Horsens", 66)
+    _ad("Havbro", "Søg uopfordret", "Horsens", status="filtered", description="Søg uopfordret hos Havbro.",
+        contact_email="job@havbro.example", apply_method="email")
+    read = []
+
+    class Read:
+        text = "Vi hører gerne fra udviklere. Skriv kort, hvad du kan, og send CV til Mette Holm. " * 10
+
+    monkeypatch.setattr(fetch, "read_ad", lambda url: read.append(url) or Read())
+    block = openapps.employer_block(cid)
+    advertised, posts = block.split("Its own posts inviting open applications")
+    assert "ERP-udvikler" in advertised and "Søg uopfordret" not in advertised, "a post isn't a job it advertised"
+    assert "Søg uopfordret hos Havbro." in posts and not read, "listing the employer reads no page"
+
+    app_id = openapps.draft(cid)
+    assert read == ["https://e.example/Havbro/Søg-uopfordret"], "a post the app never read is read when you draft"
+    job = db.q1("SELECT j.* FROM jobs j JOIN applications a ON a.job_id = j.id WHERE a.id = ?", (app_id,))
+    assert "send CV til Mette Holm" in job["description"] and job["contact_email"] == "job@havbro.example"
+    assert job["apply_url"] == "https://e.example/Havbro/Søg-uopfordret" and job["apply_method"] == "email"
+    assert "follow what it asks" in db.q1("SELECT instructions FROM applications WHERE id = ?", (app_id,))["instructions"]
+    openapps.refresh_posts(cid)
+    assert len(read) == 1, "read once: its whole text is kept"
+
+
 def test_every_employer_ever_seen_near_home_is_listed_not_just_this_half_year(fake):
     settings.update("profile", {"city": "Horsens"})
     old = _ad("Havbro", "Udvikler", "Horsens", 70)

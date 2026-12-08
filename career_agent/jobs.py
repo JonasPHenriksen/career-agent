@@ -296,8 +296,8 @@ def parse(job_id: int, use_text: bool = False) -> dict:
         if skip:
             _filter_out(job_id, jobkinds.skip_note(skip[1]))
             return {"title": job["title"], "skipped": skip[1]}
-        if is_open_application(job):  # the listing says it: no opening to read or score
-            return _set_aside_open_page(job_id)
+    # The listing says it's an open-application post: its page is fetched for the Open applications page (no model)
+    open_post = may_skip and is_open_application(job)
     db.update("jobs", job_id, {"parse_status": "parsing", "parse_error": None})
     page_title, text, jsonld, board = "", job.get("description") or "", None, ""
     final_url, refused, seen = job["url"], "", None
@@ -314,9 +314,11 @@ def parse(job_id: int, use_text: bool = False) -> dict:
                                            "check_note": "the page doesn't exist"})
                 return {"title": job["title"], "skipped": "ad gone"}
             refused = str(e) if e.robots else ""  # the site's robots rules say no: only the feed's text is used
-            if not text:
+            if not text and not open_post:
                 db.update("jobs", job_id, {"parse_status": "error", "parse_error": str(e)})
                 raise
+    if open_post:
+        return _set_aside_open_page(job_id, text)
     if seen is not None and max(len(text), len((jsonld or {}).get("description") or "")) < MIN_AD_CHARS:
         # Too little to read: before asking you to paste the ad, see whether the page says it's gone (the ad check's
         # rules, on the page just read). 2026-11-30: 12 dead ads (Jobbank, LEGO's Workday, HR-Manager) waited for a
@@ -379,7 +381,7 @@ def parse(job_id: int, use_text: bool = False) -> dict:
                 board = board or fetch.board_location(rendered[1])
     if ((not d["is_job_ad"] and not jsonld and _OPEN_APPLICATION.search(f"{job['title'] or ''} {page_title} {d['title'] or ''}"))
             or (may_skip and is_open_application({"title": d["title"]}))):
-        return _set_aside_open_page(job_id)
+        return _set_aside_open_page(job_id, text)
     if not d["is_job_ad"] and not jsonld:
         # A page that isn't an ad may be one saying the ad has expired: Jobindex keeps its card up with "Annoncen er
         # udløbet!", long enough to pass the rule above (2026-12-07: five cards read again, all expired).
@@ -641,13 +643,18 @@ MIN_AD_CHARS = 600  # below this it is a teaser from a results page (Jobnet's ar
 OPEN_PAGE_NOTE = "Set aside: an open-application page (send one without an ad), not a job ad."
 
 
-def _set_aside_open_page(job_id: int) -> dict:
+def _set_aside_open_page(job_id: int, text: str | None = None) -> dict:
     """An employer's "apply unsolicited" post is set aside, never scored, ranked or drafted. From 2026-11-29 that
     happened only when the model called the page "not a job ad". From 2026-12-08 it also happens when the listing's
     or the ad's own title says open application, for jobs the app found by itself: 5 had been scored (TestHuset's
-    "Uopfordret ansøgning" on Homerun at 70, and it was drafted). The Open applications page still sees them."""
+    "Uopfordret ansøgning" on Homerun at 70, and it was drafted). Its page text is kept (when longer than what the
+    listing gave): the Open applications page uses it, with the rest known about the employer, for the fit check
+    and the letter (openapps.employer_block)."""
     _filter_out(job_id, OPEN_PAGE_NOTE)
-    db.update("jobs", job_id, {"parse_status": "error", "parse_error": "An open-application page, not a job ad."})
+    fields = {"parse_status": "error", "parse_error": "An open-application page, not a job ad."}
+    if text and len(text) > len(db.scalar("SELECT description FROM jobs WHERE id = ?", (job_id,)) or ""):
+        fields["description"] = text[:60000]
+    db.update("jobs", job_id, fields)
     return {"not_a_job_ad": True, "open_application": True}
 
 
