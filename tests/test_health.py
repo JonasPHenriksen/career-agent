@@ -174,6 +174,26 @@ def test_the_towns_data_checks_found_missing_are_measured(fake):
     for written in ("Nørre Åby", "Nørre Aaby", "5580 Nørre Aaby", "Nr. Åby"):  # 2026-12-07, Compacttilt
         r = places.reach(written, "Horsens", 50)
         assert r["town"] == "Nørre Åby" and 50 < r["km"] < 55 and r["inside"] is False, (written, r)
+    for written, town, lo, hi in (("Gelsted", "Gelsted", 55, 62), ("5591 Gelsted", "Gelsted", 55, 62),  # 2026-12-08
+                                  ("Sunds", "Sunds", 60, 70), ("7451 Sunds", "Sunds", 60, 70)):
+        r = places.reach(written, "Horsens", 50)
+        assert r["town"] == town and lo < r["km"] < hi and r["inside"] is False, (written, r)
+
+
+def test_a_job_in_a_town_just_added_is_set_aside_when_beyond_the_limit(fake):
+    from career_agent import places
+
+    settings.update("profile", {"city": "Horsens", "max_km": "50"})
+    far = _job("Far", "Gelsted", 70)
+    kept = _job("Kept", "Sunds", 70, keep=1)
+    near = _job("Near", "Hedensted", 70)
+    settings.update("state", {"towns_checked": "an older list"})
+    assert jobs.recheck_reach() == 1
+    assert jobs.get(far)["status"] == "filtered" and "Gelsted" in jobs.get(far)["notes"]
+    assert jobs.get(kept)["status"] == "new" and jobs.get(near)["status"] == "new", "a kept job and a near one stay"
+    assert settings.get("state")["towns_checked"] == places.LIST_ID
+    db.update("jobs", far, {"status": "new"})
+    assert jobs.recheck_reach() == 0, "once per change of the list: a job you bring back stays"
 
 
 def test_a_weekly_finding_that_wasnt_the_whole_ad_is_settled_once_the_whole_ad_is_read(fake):

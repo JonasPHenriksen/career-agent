@@ -10,6 +10,7 @@ always true by road as well; the drive itself is roughly a quarter longer.
 """
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 import unicodedata
@@ -201,6 +202,9 @@ _TOWNS: list[tuple[str, str, float, float, tuple[int, ...], tuple[str, ...]]] = 
     ("Nykøbing Sjælland", "Z", 55.925, 11.671, (4500,), ("nykøbing sj", "nykøbing sj.")),  # not Mors or Falster
     # Found by Data checks on 2026-12-07
     ("Nørre Åby", "F", 55.461, 9.879, (5580,), ("nørre aaby", "nr. åby", "nr åby", "nr. aaby", "nr aaby")),  # west Fyn
+    # Found by Data checks on 2026-12-08 (coordinates from OpenStreetMap)
+    ("Gelsted", "F", 55.398, 9.973, (5591,), ()),  # Carl Hansen & Søn, west Fyn
+    ("Sunds", "J", 56.204, 9.015, (7451,), ()),  # Gemina Termix, by Herning
 ]
 
 # Names that belong to more than one town: measured only when a postal code says which (2026-11-28: "Paarup" was
@@ -243,6 +247,11 @@ _ABROAD = (
                                                               "den haag"]
 _NOT_A_PLACE = {"", "danmark", "denmark", "dk", "hybrid", "remote", "onsite", "on-site", "on site", "hovedkontor",
                 "hq", "headquarters", "kontor", "office", "mulighed for hjemmearbejde", "hybrid position", "øvrige"}
+
+# Changes whenever the lists above do. The open jobs are then checked against your limit again (jobs.recheck_reach),
+# so a job in a town just added is set aside if it is beyond the limit, as a new ad there would be.
+LIST_ID = hashlib.sha1(repr((_TOWNS, sorted(_AMBIGUOUS), sorted(_AREAS.items()), _RANGES, _BRIDGES, _ABROAD,
+                             sorted(_NOT_A_PLACE))).encode()).hexdigest()[:12]
 _STREET = re.compile(r"\b\d{1,3}\s?[a-z]?\b")
 
 

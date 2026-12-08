@@ -63,6 +63,7 @@ async def lifespan(_app: FastAPI):
         llm.bootstrap()
         tasks.recover()
         jobs.tidy_after_update()
+        jobs.recheck_reach()
         tasks.catch_up()
         llm.backfill_refs()
         retrieval.backfill_chunks()

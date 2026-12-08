@@ -610,6 +610,17 @@ def filter_too_far() -> int:
     return n
 
 
+def recheck_reach() -> int:
+    """Once after the place lists change (places.LIST_ID): open jobs that can now be measured beyond your limit are
+    set aside by filter_too_far, as a new ad there would be. Returns how many. 2026-12-08: Gelsted and Sunds were
+    added for Data checks, and before this their jobs would have stayed in the list, though out of reach."""
+    if settings.get("state").get("towns_checked") == places.LIST_ID:
+        return 0
+    n = filter_too_far()
+    settings.update("state", {"towns_checked": places.LIST_ID})
+    return n
+
+
 def _filter_out(job_id: int, note: str) -> None:
     db.update("jobs", job_id, {"status": "filtered", "notes": note, "updated_at": db.now()})
 
