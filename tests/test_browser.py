@@ -148,6 +148,38 @@ def test_an_open_application_post_is_set_aside_even_when_it_looks_like_an_ad(fak
     assert jobs.get(yours)["status"] == "new"
 
 
+def test_a_page_showing_another_jobs_text_under_its_title_is_not_judged_on_that_text(fake, monkeypatch):
+    """2026-12-09: jobbank.dk's Arla "Automationsspecialist/Programmør - Holstebro Mejeri" held a Dutch maintenance
+    planner's ad in Nijkerk: stored as in Nijkerk, which the app can't measure, and scored 8 on that text."""
+    from career_agent import sources
+
+    settings.update("profile", {"city": "Horsens", "max_km": "50"})
+    title = "Automationsspecialist/Programmør - Holstebro Mejeri"
+    text = f"{title}\nLocation: RJ Nijkerk\n" + "De Maintenance Planner plant onderhoudswerkzaamheden in SAP PM. " * 30
+    listing = {"Holstebro": "https://jobbank.example/1", "Aarhus": "https://jobbank.example/2"}
+    monkeypatch.setattr(fetch, "read_ad", lambda url: fetch.AdRead(url, text=text, jsonld={
+        "title": title, "location": next(k for k, v in listing.items() if v == url)}))
+    base = fake.answer
+    fake.answer = lambda s, u, schema: ({**base(s, u, schema), "same_job": False, "title": title, "location": "Nijkerk"}
+                                        if schema is jobs.PARSE_SCHEMA else base(s, u, schema))
+    source_id = sources.add("Arla", "https://jobbank.example/rss")
+    far, _ = jobs.add_from_url(listing["Holstebro"], source_id=source_id, title=title, queue=False)
+    assert jobs.parse(far)["skipped"] == "too far", "measured where the page lists the job, not where the text says"
+    assert jobs.get(far)["status"] == "filtered" and jobs.get(far)["location"] == "Holstebro"
+
+    near, _ = jobs.add_from_url(listing["Aarhus"], source_id=source_id, title=title, queue=False)
+    db.update("jobs", near, {"fit_score": 8, "fit": db.jdump({"score": 8})})  # scored on the wrong text before
+    assert jobs.parse(near)["mixed_up"]
+    job = jobs.get(near)
+    assert job["status"] == "new" and job["location"] == "Aarhus" and job["parse_error"] == jobs.MIXED_UP_ERROR
+    assert job["fit_score"] is None and job["fit"] is None, "a score made from another job's text is dropped"
+    assert not db.q1("SELECT 1 FROM tasks WHERE kind = 'score_job'"), "nothing to score until you paste the real ad"
+
+    db.update("jobs", near, {"description": "Automationsspecialist i Aarhus. " * 40})
+    assert "mixed_up" not in jobs.parse(near, use_text=True), "text you paste is the ad you meant"
+    assert jobs.get(near)["parse_status"] == "parsed"
+
+
 def test_every_ad_is_read_as_the_browser_shows_it_not_only_when_the_plain_page_is_short(fake, monkeypatch):
     teaser = "<h1>ERP-udvikler</h1><p>" + "Kort teaser om jobbet. " * 40 + "</p>"  # long enough to pass as an ad
 

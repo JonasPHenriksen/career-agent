@@ -171,7 +171,7 @@ class FakeProvider:
                                  "passage": found or "", "quote": claim if found else "", "note": ""})
             return {"verdicts": verdicts}
         if schema is jobs.PARSE_SCHEMA:
-            return {"is_job_ad": True, "title": "Product Owner", "company": "FinPay A/S", "company_website": "",
+            return {"is_job_ad": True, "same_job": True, "title": "Product Owner", "company": "FinPay A/S", "company_website": "",
                     "location": "København", "work_mode": "hybrid", "employment_type": "full-time", "seniority": "senior",
                     "language": "da", "posted_at": "", "deadline": "2030-12-01", "deadline_note": "", "apply_url": "",
                     "apply_method": "email", "contact_name": "Mette Holm", "contact_email": "job@finpay.dk",
