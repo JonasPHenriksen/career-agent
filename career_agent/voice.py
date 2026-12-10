@@ -53,7 +53,10 @@ METRICS = [
     ("words_per_paragraph", "Paragraph length (words)", "rel", 0.45),
     ("i_start_pct", "Sentences starting with I / Jeg (%)", "abs", 12.0),
     ("exclamations_per_1k", "Exclamation marks per 1,000 words", "abs", 3.0),
+    ("colons_per_1k", "Colons and semicolons per 1,000 words", "abs", 2.0),
 ]
+# A colon in a sentence, not in a clock time (7:56) or a web address.
+PROSE_COLON = re.compile(r"(?<!\d):(?!\d|//)")
 
 
 def sentences(text: str) -> list[str]:
@@ -116,6 +119,7 @@ def text_stats(text: str) -> dict:
         "commas_per_sentence": round(text.count(",") / max(len(sents), 1), 2),
         "em_dash_per_1k": per1k(text.count("—")),
         "exclamations_per_1k": per1k(text.count("!")),
+        "colons_per_1k": per1k(len(PROSE_COLON.findall(text)) + text.count(";")),
         "i_start_pct": round(100 * i_starts / max(len(sents), 1), 1),
     }
 
@@ -398,6 +402,8 @@ length or because the same thing is said in their other letters: other checks de
 Flag a figure of speech only when it is a stock pitch phrase or more ornate than they would ever write.
 - For each sentence give a plainer version as they would write it, in the letter's language: the same facts and \
 meaning, nothing added, nothing left out. It must fit where the sentence stands in the letter.
+- The plainer version never has a colon, a semicolon or an em dash: they don't write them. Use two sentences or an \
+ordinary joining word instead.
 - The plainer version must be clearly plainer, not just different. Don't swap one image, phrase or word for \
 another of the same kind, and don't make the meaning narrower or broader. If they wouldn't pick your version at \
 a glance with the two side by side, leave the sentence alone.

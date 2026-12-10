@@ -346,6 +346,22 @@ def test_voice_check_uses_the_style_guides_targets_when_it_has_them(fake, monkey
     assert voice.check(short, "da")["basis"] == "letters"
 
 
+def test_colons_and_semicolons_in_sentences_are_flagged_but_not_times_or_links(fake, monkeypatch):
+    from career_agent import knowledge
+    plain = ("Hej Mads,\n\nJeg mødte ind klokken 7:56 hver dag og læste https://example.com igen. "
+             "Det meste af tiden gik med at teste dokumenter med fejl. Det virkede, og det gjorde det altid.")
+    assert voice.text_stats(plain)["colons_per_1k"] == 0
+    tells = plain.replace("at teste dokumenter", "at teste: dokumenter").replace("virkede, og", "virkede; og")
+    st = voice.text_stats(tells)
+    assert st["colons_per_1k"] == round(2 * 1000 / st["words"], 2)
+    guide = "## How he sounds\nPlain.\n\n## Targets for the voice check\n- colons_per_1k: 0–0\n"
+    monkeypatch.setattr(knowledge, "style_guide", lambda language: guide)
+    by_key = {m["key"]: m for m in voice.check(tells, "da")["metrics"]}
+    assert by_key["colons_per_1k"]["flag"] == "above your range"
+    assert {m["key"]: m for m in voice.check(plain, "da")["metrics"]}["colons_per_1k"]["flag"] == ""
+    assert "No colons or semicolons in a letter" in writer.WRITER_SYSTEM
+
+
 def test_a_job_far_above_your_level_cannot_score_as_a_strong_match(fake):
     from career_agent import settings
     assert jobs.level_cap("senior", "junior") == 60 and jobs.level_cap("lead", "junior") == 40
