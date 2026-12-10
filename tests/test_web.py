@@ -88,6 +88,19 @@ def test_interview_notes_can_be_changed_and_changed_back(fake):
     assert db.q1("SELECT interview_prep FROM applications WHERE id = ?", (app_id,))["interview_prep"] == "Changed notes."
 
 
+def test_interview_notes_see_the_invitation_and_keep_advice_as_advice(fake):
+    _, _, app_id = _seed()
+    tracker.add_event(app_id, "interview_invite", summary="Teams interview with the CIO and a project manager",
+                      content="Dear Sara,\r\n\r\n \r\n\r\nFrom us, Mette Holm (CIO) and Pernille Nielsen (IT Project Manager) take part.")
+    fake.calls.clear()
+    writer.interview_prep(app_id)
+    user = fake.calls[-1][1]
+    assert "Pernille Nielsen (IT Project Manager)" in user, "the invitation's own text names everyone taking part"
+    message = user.split("<message>")[1].split("</message>")[0]
+    assert "Dear Sara,\nFrom us" in message, "the email's blank lines are squeezed out"
+    assert "never write it as something the candidate already does" in user, "advice stays advice"
+
+
 def test_model_markdown_shows_lists_under_a_line_and_every_citation():
     from career_agent.web.helpers import md
 
