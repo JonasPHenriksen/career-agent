@@ -413,13 +413,14 @@ def test_old_ads_without_any_date_get_a_look_now_and_then(fake):
         return db.insert("jobs", {"url": f"https://x.example/{n}", "title": f"Job {n}", "company_name": "Nordvik", "location": "Horsens",
                                   "status": "new", "parse_status": "parsed", "fit_score": 30, "created_at": db.days_ago(age), **extra})
 
-    old = [job(n, 60 - n) for n in range(7)]  # low-ranked, no deadline, no listing date, never looked at
+    few = adcheck.OLD_UNDATED_PER_LOOK
+    old = [job(n + 20, 60 - n) for n in range(few + 2)]  # low-ranked, no deadline, no listing date, never looked at
     job(10, 5)  # too new
     job(11, 40, deadline="2031-01-01")  # has a date
     job(12, 40, checked_at=db.days_ago(3))  # looked at this fortnight
     job(13, 40, status="filtered")
     seen_long_ago = job(14, 40, checked_at=db.days_ago(20))
-    assert adcheck.to_check() == old[:5], "a few at a time, the ones never looked at first, oldest first"
+    assert adcheck.to_check() == old[:few], "a few at a time, the ones never looked at first, oldest first"
     for i in old:
         db.update("jobs", i, {"checked_at": db.now()})
     assert adcheck.to_check() == [seen_long_ago]

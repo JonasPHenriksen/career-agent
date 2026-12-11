@@ -323,7 +323,8 @@ def to_check() -> list[int]:
 
 OLD_UNDATED_DAYS = 28  # an ad with no date at all, found this long ago…
 OLD_UNDATED_EVERY = 14  # …is looked at this often (days)…
-OLD_UNDATED_PER_LOOK = 5  # …a few at each regular look, the longest unseen first
+OLD_UNDATED_PER_LOOK = 10  # …a few at each regular look, the longest unseen first: 272 of them on 2026-12-11, so each
+#                            is seen about once a month
 
 
 def old_undated() -> list[int]:
