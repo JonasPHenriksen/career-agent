@@ -207,6 +207,8 @@ _TOWNS: list[tuple[str, str, float, float, tuple[int, ...], tuple[str, ...]]] = 
     ("Sunds", "J", 56.204, 9.015, (7451,), ()),  # Gemina Termix, by Herning
     # Found by Data checks on 2026-12-09 (coordinates from OpenStreetMap)
     ("Holte", "Z", 55.813, 12.469, (2840,), ()),  # Brdr. Jørgensen Instruments, Rudersdal (not the hamlet by Haderslev)
+    # Found by Data checks on 2026-12-11 (coordinates from OpenStreetMap)
+    ("Præstø", "Z", 55.118, 12.054, (4720,), ("praestoe",)),  # Insatech, south Zealand
 ]
 
 # Names that belong to more than one town: measured only when a postal code says which (2026-11-28: "Paarup" was

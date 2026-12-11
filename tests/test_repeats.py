@@ -122,6 +122,45 @@ def test_a_job_you_said_is_not_for_you_hides_new_copies(fake):
     assert _job("https://jobbank.example/4")["duplicate_of"] is None
 
 
+def test_a_job_you_shortlisted_or_applied_to_hides_its_reposts(fake):
+    """2026-12-11: Nine United's Digitalization Consultant came back from Jobindex 27 days after the copy you had
+    applied to. Past the three weeks a repeat counts for, it looked like a new job."""
+    a, b = _source("jobbank"), _source("jobindex")
+    sources._screen_and_store([_item("https://jobbank.example/1")], a)
+    first = _job("https://jobbank.example/1")
+    db.ex("UPDATE jobs SET created_at = ? WHERE id = ?", (db.days_ago(27), first["id"]))
+    sources._screen_and_store([_item("https://jobindex.example/2")], b)
+    assert _job("https://jobindex.example/2")["duplicate_of"] is None, "a re-post of a job you left alone is shown"
+    jobs.set_status(first["id"], "shortlisted")
+    sources._screen_and_store([_item("https://jobindex.example/3")], b)
+    assert _job("https://jobindex.example/3")["duplicate_of"] == first["id"]
+    jobs.set_status(first["id"], "new")
+    db.insert("applications", {"job_id": first["id"], "status": "interview", "created_at": db.now(),
+                               "updated_at": db.now()})
+    sources._screen_and_store([_item("https://jobindex.example/4")], b)
+    assert _job("https://jobindex.example/4")["duplicate_of"] == first["id"]
+    # ... for three months, like one you said is not for you
+    db.ex("UPDATE jobs SET created_at = ? WHERE id = ?", (db.days_ago(100), first["id"]))
+    sources._screen_and_store([_item("https://jobindex.example/5")], b)
+    assert _job("https://jobindex.example/5")["duplicate_of"] is None
+
+
+def test_a_job_you_applied_to_hides_its_repost_on_the_same_site(fake):
+    """A site that posts the ad again under a new number (Jobindex does): found when the new ad is read."""
+    a = _source("jobindex")
+    first = db.insert("jobs", {"url": "https://jobindex.example/1", "source_id": a, "title": "Product Owner",
+                               "company_name": "FinPay A/S", "location": "København", "status": "new",
+                               "parse_status": "parsed", "description": JOB_TEXT, "created_at": db.days_ago(40)})
+    db.insert("applications", {"job_id": first, "status": "applied", "created_at": db.now(), "updated_at": db.now()})
+    sources._screen_and_store([_item("https://jobindex.example/2", location="København")], a)
+    second = _job("https://jobindex.example/2")
+    assert second["duplicate_of"] is None, "one site's two ads with one title may be two jobs: the text decides"
+    assert [r["id"] for r in jobs.close_ads(second["id"], "Product Owner", "FinPay A/S", "København", JOB_TEXT)] == [first]
+    db.update("jobs", second["id"], {"description": JOB_TEXT})
+    assert jobs.parse(second["id"], use_text=True)["skipped"] == "duplicate"
+    assert _job("https://jobindex.example/2")["duplicate_of"] == first
+
+
 def test_a_dismissed_locked_copy_hides_a_readable_one(fake):
     mail, feed = _source("collected"), _source("feed")
     sources._screen_and_store([_item("https://track.example/c?x=1", readable=False)], mail)
