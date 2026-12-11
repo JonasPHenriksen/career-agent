@@ -80,6 +80,8 @@ def test_a_migration_can_drop_a_column_the_history_triggers_name(fake):
     """A live database's connection has History's triggers on before it migrates (attachments.language, 2026-12-07)."""
     conn = db.connect()
     conn.execute("ALTER TABLE attachments ADD COLUMN language TEXT NOT NULL DEFAULT ''")
+    for col in ("interview_prep", "prep_before"):  # what migration 25 moves to interview_rounds, as it was then
+        conn.execute(f"ALTER TABLE applications ADD COLUMN {col} TEXT")
     conn.execute("PRAGMA user_version = 23")
     history.attach(conn)  # as when the app starts on yesterday's database: the triggers name the column
     db.init()

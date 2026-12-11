@@ -140,7 +140,7 @@ CREATE TABLE IF NOT EXISTS applications (
   voice              TEXT,
   writer_notes       TEXT,
   instructions       TEXT,
-  interview_prep     TEXT,
+  interview_prep     TEXT,   -- moved to interview_rounds (migration 25)
   followup_draft     TEXT,
   applied_at         TEXT,
   first_response_at  TEXT,
@@ -460,6 +460,32 @@ MIGRATIONS: list[str] = [
     # 24: each attachment is its own download button, so none is picked by the letter's language any more
     """
     ALTER TABLE attachments DROP COLUMN language;
+    """,
+    # 25: interview rounds (tracker.rounds): each interview gets its own notes under Interview prep, and what they
+    # asked you to prepare for it (a case, a test). The notes so far become each application's first round.
+    """
+    CREATE TABLE IF NOT EXISTS interview_rounds (
+      id              INTEGER PRIMARY KEY,
+      application_id  INTEGER NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+      event_id        INTEGER REFERENCES events(id) ON DELETE SET NULL,  -- the invitation it came from
+      name            TEXT NOT NULL,
+      at              TEXT,   -- YYYY-MM-DD or YYYY-MM-DD HH:MM, Danish time
+      assignment      TEXT,   -- a case, test or presentation they asked you to prepare, in their words
+      prep            TEXT,
+      prep_before     TEXT,   -- the notes before the last change, so you can go back to them
+      made            TEXT,   -- the model that wrote the notes: {"provider", "model", "at"}
+      created_at      TEXT NOT NULL,
+      updated_at      TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_rounds_app ON interview_rounds(application_id);
+    INSERT INTO interview_rounds (application_id, name, prep, prep_before, made, created_at, updated_at)
+      SELECT a.id, 'Interview', a.interview_prep, a.prep_before,
+             (SELECT json_object('provider', c.provider, 'model', c.model, 'at', c.created_at) FROM llm_calls c
+               WHERE c.ref = 'app:' || a.id AND c.purpose = 'interview_prep' AND c.ok = 1 ORDER BY c.id DESC LIMIT 1),
+             COALESCE(a.updated_at, a.created_at), a.updated_at
+      FROM applications a WHERE a.interview_prep IS NOT NULL AND a.interview_prep != '';
+    ALTER TABLE applications DROP COLUMN interview_prep;
+    ALTER TABLE applications DROP COLUMN prep_before;
     """,
 ]
 

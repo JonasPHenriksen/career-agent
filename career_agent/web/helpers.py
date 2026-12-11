@@ -57,6 +57,17 @@ def nice_date(d: str | None) -> str:
         return d
 
 
+def round_when(at: str | None, short: bool = False) -> str:
+    """An interview round's time ('2026-12-17 10:30', Danish time as given): 'Thu 17 Dec, 10:30', or '17 Dec'."""
+    try:
+        d = date.fromisoformat((at or "")[:10])
+    except ValueError:
+        return at or ""
+    if short:
+        return d.strftime("%-d %b")
+    return d.strftime("%a %-d %b") + (f", {at[11:16]}" if len(at) > 10 else "")
+
+
 def days_until(d: str | None) -> int | None:
     if not d:
         return None
@@ -162,7 +173,7 @@ def highlight_claims(text: str | None, claims: list[dict] | None, where: str = "
 
 def install(env) -> None:
     env.filters.update({
-        "local_dt": local_dt, "local_date": local_date, "ago": ago, "nice_date": nice_date,
+        "local_dt": local_dt, "local_date": local_date, "ago": ago, "nice_date": nice_date, "round_when": round_when,
         "days_until": days_until, "deadline_text": deadline_text, "score_class": score_class, "rank_class": rank_class, "md": md,
         "md_inline": md_inline,
         "paras": paras, "days_since": days_since, "duration": duration, "jload": db.jload,

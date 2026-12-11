@@ -65,27 +65,122 @@ def test_interview_notes_can_be_changed_and_changed_back(fake):
 
     _, _, app_id = _seed()
     c = TestClient(app)
-    writer.interview_prep(app_id)
-    first = db.q1("SELECT interview_prep FROM applications WHERE id = ?", (app_id,))["interview_prep"]
-    assert "Ask for changes" in c.get(f"/applications/{app_id}?tab=interview").text
+    r = c.post(f"/applications/{app_id}/prep", data={}, follow_redirects=False)
+    rnd = tracker.rounds(app_id)
+    assert len(rnd) == 1 and rnd[0]["name"] == "First interview", "the first notes start the first round"
+    assert f"round={rnd[0]['id']}" in r.headers["location"]
+    tasks.run_task(db.q1("SELECT * FROM tasks WHERE kind = 'interview_prep' AND status = 'queued'"))
+    prep = lambda: tracker.rounds(app_id)[0]["prep"]  # noqa: E731
+    first = prep()
+    page = c.get(f"/applications/{app_id}?tab=interview").text
+    assert "Ask for changes" in page and "Prepared by" in page
 
     r = c.post(f"/applications/{app_id}/prep", data={"revise": "1", "instructions": ""}, follow_redirects=False)
-    assert r.status_code == 303 and not db.q1("SELECT 1 FROM tasks WHERE kind = 'interview_prep'"), "nothing asked, nothing queued"
-    r = c.post(f"/applications/{app_id}/prep", data={"revise": "1", "instructions": "Drop the pitch."}, follow_redirects=False)
+    assert r.status_code == 303 and not db.q1("SELECT 1 FROM tasks WHERE kind = 'interview_prep' AND status = 'queued'"), "nothing asked, nothing queued"
+    r = c.post(f"/applications/{app_id}/prep", data={"revise": "1", "instructions": "Drop the pitch.", "round_id": rnd[0]["id"]},
+               follow_redirects=False)
     assert r.status_code == 303
     fake.calls.clear()
     tasks.run_task(db.q1("SELECT * FROM tasks WHERE kind = 'interview_prep' AND status = 'queued'"))
     user = fake.calls[-1][1]
     assert "Drop the pitch." in user and first in user, "the model sees your request and the notes it changes"
 
-    db.update("applications", app_id, {"interview_prep": "Changed notes."})  # what the change made
+    db.update("interview_rounds", rnd[0]["id"], {"prep": "Changed notes."})  # what the change made
     page = c.get(f"/applications/{app_id}?tab=interview").text
     assert "Drop the pitch." in page and "Back to the previous notes" in page
-    c.post(f"/applications/{app_id}/prep-swap")
-    assert db.q1("SELECT interview_prep FROM applications WHERE id = ?", (app_id,))["interview_prep"] == first
+    c.post(f"/applications/{app_id}/prep-swap", data={"round_id": rnd[0]["id"]})
+    assert prep() == first
     assert "Use the changed notes" in c.get(f"/applications/{app_id}?tab=interview").text
-    c.post(f"/applications/{app_id}/prep-swap")
-    assert db.q1("SELECT interview_prep FROM applications WHERE id = ?", (app_id,))["interview_prep"] == "Changed notes."
+    c.post(f"/applications/{app_id}/prep-swap", data={"round_id": rnd[0]["id"]})
+    assert prep() == "Changed notes."
+
+
+CASE = "Forbered en kort, mundtlig præsentation: kundeservice modtager B2B-ordrer som PDF i en mail og taster dem ind i D365."
+
+
+def test_each_interview_round_gets_its_own_tab_and_notes(fake):
+    _, _, app_id = _seed()
+    c = TestClient(app)
+    invite = {"type": "interview_invite", "summary": "Invitation."}
+    fake.reply = {**invite, "new_round": True, "round_name": "Phone call", "interview_at": "2026-12-04 00:00"}
+    tracker.classify_response(app_id, "Ring til mig fredag den 4. december.")
+    fake.reply = {**invite, "new_round": False, "interview_at": "2026-12-04 14:00"}
+    tracker.classify_response(app_id, "Vi bekræfter kl. 14.")
+    rs = tracker.rounds(app_id)
+    assert [(r["name"], r["at"]) for r in rs] == [("Phone call", "2026-12-04 14:00")], "a confirmation fills in its round"
+    assert "arranged:\n- Phone call (2026-12-04)\n" in fake.calls[-1][1], "the reader knows the rounds already arranged"
+    writer.interview_prep(app_id)
+    first_notes = tracker.rounds(app_id)[0]["prep"]
+    heading = "Your 60-second pitch"  # what the fake model's notes say
+    assert heading in first_notes
+
+    fake.reply = {**invite, "new_round": True, "round_name": "Second interview", "interview_at": "2026-12-17 10:30",
+                  "assignment": CASE}
+    tracker.classify_response(app_id, "Tak for en god første samtale. Vi inviterer til 2. samtale. " + CASE)
+    fake.reply = {**invite, "new_round": False, "interview_at": "2026-12-17 00:00"}
+    tracker.classify_response(app_id, "Mødeindkaldelse torsdag.")
+    first, second = tracker.rounds(app_id)
+    assert (second["name"], second["at"], second["assignment"]) == ("Second interview", "2026-12-17 10:30", CASE), \
+        "a further round is a new one, with its case; a bare date never wipes its time"
+
+    page = c.get(f"/applications/{app_id}?tab=interview").text
+    assert "Phone call" in page and "Second interview" in page and CASE in page
+    assert "Prepare me" in page and heading not in page, "the latest round shows first, before its notes exist"
+    fake.calls.clear()
+    writer.interview_prep(app_id, round_id=second["id"])
+    user = fake.calls[-1][1]
+    assert "THE INTERVIEW TO PREPARE FOR: Second interview, 2026-12-17 10:30" in user
+    assert "## The case" in user and CASE in user, "the case gets a section of its own"
+    assert "isn't their first interview" in user and first_notes in user.split("EARLIER ROUNDS:")[1], "it builds on the earlier notes"
+    assert "Their message for the round to prepare" in user
+    assert tracker.rounds(app_id)[0]["prep"] == first_notes, "each round keeps its own notes"
+    assert heading in c.get(f"/applications/{app_id}?tab=interview&round={first['id']}").text
+
+    fake.reply = {**invite, "new_round": True, "round_name": "Final interview"}
+    tracker.classify_response(app_id, "Vi vil gerne se dig til en sidste samtale.")
+    third = tracker.rounds(app_id)[-1]
+    tracker.delete_event(app_id, third["event_id"])
+    tracker.delete_event(app_id, second["event_id"])
+    assert [r["name"] for r in tracker.rounds(app_id)] == ["Phone call", "Second interview"], \
+        "a removed invitation takes its round along, unless the round has notes"
+    today = c.get("/").text
+    assert "Second interview Thu 17 Dec, 10:30" in today, "Today names the round to prepare for"
+
+
+def test_interview_rounds_can_be_added_changed_and_removed(fake):
+    _, _, app_id = _seed()
+    c = TestClient(app)
+    r = c.post(f"/applications/{app_id}/event", data={"type": "interview_invite", "date": "2026-12-04"}, follow_redirects=False)
+    assert "its own tab" in r.headers["location"].replace("+", " ")
+    r = c.post(f"/applications/{app_id}/rounds", follow_redirects=False)
+    one, two = tracker.rounds(app_id)
+    assert (one["name"], one["at"], two["name"]) == ("First interview", "2026-12-04", "Second interview")
+    assert r.headers["location"].startswith(f"/applications/{app_id}?tab=interview&round={two['id']}")
+    c.post(f"/applications/{app_id}/rounds/{two['id']}",
+           data={"name": "Case interview", "date": "2026-12-17", "time": "12:30", "assignment": CASE})
+    two = tracker.get_round(app_id, two["id"])
+    assert (two["name"], two["at"], two["assignment"]) == ("Case interview", "2026-12-17 12:30", CASE)
+    assert "Case interview<span" in c.get(f"/applications/{app_id}?tab=interview").text
+    r = c.post(f"/applications/{app_id}/rounds/{two['id']}/delete", follow_redirects=False)
+    assert r.status_code == 303 and [x["id"] for x in tracker.rounds(app_id)] == [one["id"]]
+    assert c.post(f"/applications/{app_id}/rounds/{two['id']}/delete", follow_redirects=False).status_code == 404
+
+
+def test_the_notes_so_far_become_the_first_interview_round(fake):
+    """Yesterday's database kept one set of notes per application (migration 25, 2026-12-11)."""
+    from career_agent import history
+
+    _, _, app_id = _seed()
+    conn = db.connect()
+    conn.executescript("DROP TABLE interview_rounds; ALTER TABLE applications ADD COLUMN interview_prep TEXT;"
+                       "ALTER TABLE applications ADD COLUMN prep_before TEXT; PRAGMA user_version = 24;")
+    db.update("applications", app_id, {"interview_prep": "Old notes.", "prep_before": db.jdump({"text": "Older.", "at": db.now()})})
+    history.attach(conn)
+    db.init()
+    (rnd,) = tracker.rounds(app_id)
+    assert (rnd["prep"], db.jload(rnd["prep_before"])["text"]) == ("Old notes.", "Older.")
+    assert "interview_prep" not in [r["name"] for r in db.q("PRAGMA table_info(applications)")]
+    assert "Old notes." in TestClient(app).get(f"/applications/{app_id}?tab=interview").text
 
 
 def test_interview_notes_see_the_invitation_and_keep_advice_as_advice(fake):

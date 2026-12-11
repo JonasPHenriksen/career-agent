@@ -266,6 +266,8 @@ def today(request: Request):
     interviews = db.q("SELECT a.*, j.title AS job_title, j.company_name, c.name AS employer FROM applications a "
                       "JOIN jobs j ON j.id = a.job_id LEFT JOIN companies c ON c.id = j.company_id "
                       "WHERE a.status IN ('interview', 'offer') ORDER BY a.last_event_at DESC")
+    for a in interviews:
+        a["round"] = (tracker.rounds(a["id"]) or [None])[-1]  # the round to prepare for
     errors = [t for t in db.q("SELECT * FROM tasks WHERE status = 'error' AND finished_at >= ? ORDER BY id DESC LIMIT 50",
                               (db.days_ago(2),)) if not _settled_failure(t)][:5]
     counts = {label: db.scalar(f"SELECT COUNT(*) FROM applications WHERE status IN ({','.join('?' * len(sts))})", sts) or 0
@@ -662,8 +664,19 @@ APP_TABS = [("review", "Review"), ("letter", "Letter"), ("cv", "CV"), ("check", 
             ("send", "Send"), ("timeline", "Timeline"), ("interview", "Interview prep"), ("history", "Versions")]
 
 
+def _round_view(app_id: int, round_id: str) -> tuple[list[dict], dict | None]:
+    """The interview rounds, and the one to show (the one asked for, else the latest) ready for the page."""
+    rs = tracker.rounds(app_id)
+    rnd = next((r for r in rs if str(r["id"]) == round_id), rs[-1] if rs else None)
+    if rnd:
+        made = db.jload(rnd["made"], None)
+        rnd = {**rnd, "before": db.jload(rnd["prep_before"], None),
+               "made_by": {**made, "label": llm.model_label(made.get("provider", ""), made.get("model", ""))} if made else None}
+    return rs, rnd
+
+
 @app.get("/applications/{app_id}")
-def application(request: Request, app_id: int, tab: str = ""):
+def application(request: Request, app_id: int, tab: str = "", round: str = ""):  # noqa: A002 - the address says round
     a = need(tracker.app_with_job(app_id))
     job = jobs.get(a["job_id"])
     if job:
@@ -694,8 +707,8 @@ def application(request: Request, app_id: int, tab: str = ""):
                                        list(ids))} if ids else {}
     ref = f"app:{app_id}"
     made = {"letter": llm.made_by(ref, ("write_letter", "revise_letter")), "cv": llm.made_by(ref, ("write_cv", "revise_cv")),
-            "check": llm.made_by(ref, ("claim_check",)), "prep": llm.made_by(ref, ("interview_prep",)),
-            "voice": llm.made_by(ref, ("voice_read",))}
+            "check": llm.made_by(ref, ("claim_check",)), "voice": llm.made_by(ref, ("voice_read",))}
+    rounds, rnd = _round_view(app_id, round) if tab == "interview" else ([], None)
     cv_data = db.jload(a.get("cv_data"), None)
     cv_pages, cv_error = 0, ""
     if cv_data and tab in ("cv", "review"):
@@ -704,7 +717,7 @@ def application(request: Request, app_id: int, tab: str = ""):
         except Exception as e:  # noqa: BLE001 - a CV that can't be typeset still has to be editable
             cv_error = str(e)[:300]
     return render(request, "application.html", a=a, job=job, tab=tab, tabs=APP_TABS, claims=claims, facts=facts, made=made,
-                  rev=compare.revision(a), prep_before=db.jload(a.get("prep_before"), None),
+                  rev=compare.revision(a), rounds=rounds, rnd=rnd,
                   cv_data=cv_data, cv_json=json.dumps(cv_data, ensure_ascii=False, indent=2) if cv_data else "",
                   cv_pages=cv_pages, cv_error=cv_error, cv_base=cvdata.base_for(a["language"]), look=look, design_primary=cvrender.design()["primary"],
                   v=db.jload(a["voice"], {}) or {}, read=voice.read_notes(a), notes=db.jload(a["writer_notes"], []) or [],
@@ -1104,8 +1117,11 @@ async def application_event(request: Request, app_id: int):
     if type_ not in tracker.EVENT_LABELS:
         return go(f"/applications/{app_id}?tab=timeline", err="Unknown event type.")
     when = f.get("date") or date.today().isoformat()
-    tracker.add_event(app_id, type_, occurred_at=f"{when}T12:00:00", summary=f.get("summary") or None,
-                      feedback=f.get("feedback") or None)
+    ev_id = tracker.add_event(app_id, type_, occurred_at=f"{when}T12:00:00", summary=f.get("summary") or None,
+                              feedback=f.get("feedback") or None)
+    if type_ == "interview_invite":  # an invitation you log yourself is a round of its own, like one read from a reply
+        tracker.add_round(app_id, at=when, event_id=ev_id)
+        return go(f"/applications/{app_id}?tab=timeline", msg="Added to the timeline, with its own tab under Interview prep.")
     return go(f"/applications/{app_id}?tab=timeline", msg="Added to the timeline.")
 
 
@@ -1117,26 +1133,60 @@ def application_event_delete(request: Request, app_id: int, event_id: int):
     return go(f"/applications/{app_id}?tab=timeline", msg=f"Event removed. Status: {status}.")
 
 
+def _round_url(app_id: int, round_id) -> str:
+    return f"/applications/{app_id}?tab=interview" + (f"&round={round_id}" if round_id else "")
+
+
 @app.post("/applications/{app_id}/prep")
 async def application_prep(request: Request, app_id: int):
     f = await form(request)
+    need(db.q1("SELECT id FROM applications WHERE id = ?", (app_id,)))
+    rnd = tracker.get_round(app_id, f.get("round_id") or 0) or (tracker.rounds(app_id) or [None])[-1]
+    round_id = rnd["id"] if rnd else tracker.add_round(app_id)  # the first notes start the first round
     instructions = (f.get("instructions") or "").strip()
     if f.get("revise") and not instructions:
-        return go(f"/applications/{app_id}?tab=interview", err="Write what you'd like changed.")
-    tasks.enqueue("interview_prep", {"application_id": app_id, **({"instructions": instructions} if instructions else {}),
-                                     **chosen_model(f)}, ref=f"app:{app_id}")
+        return go(_round_url(app_id, round_id), err="Write what you'd like changed.")
+    tasks.enqueue("interview_prep", {"application_id": app_id, "round_id": round_id,
+                                     **({"instructions": instructions} if instructions else {}), **chosen_model(f)},
+                  ref=f"app:{app_id}")
     text = "Changing your interview notes" if instructions else "Preparing your interview notes"
-    return go(f"/applications/{app_id}?tab=interview", msg=with_model_msg(f, text) + "…")
+    return go(_round_url(app_id, round_id), msg=with_model_msg(f, text) + "…")
 
 
 @app.post("/applications/{app_id}/prep-swap")
-def application_prep_swap(app_id: int):
-    need(db.q1("SELECT id FROM applications WHERE id = ?", (app_id,)))
-    swapped = writer.prep_swap(app_id)
+async def application_prep_swap(request: Request, app_id: int):
+    f = await form(request)
+    rnd = need(tracker.get_round(app_id, f.get("round_id") or 0))
+    swapped = writer.prep_swap(app_id, rnd["id"])
     if not swapped:
-        return go(f"/applications/{app_id}?tab=interview", err="There are no earlier notes to go back to.")
+        return go(_round_url(app_id, rnd["id"]), err="There are no earlier notes to go back to.")
     msg = "Back to the notes before the change." if swapped["reverted"] else "The changed notes are back."
-    return go(f"/applications/{app_id}?tab=interview", msg=msg)
+    return go(_round_url(app_id, rnd["id"]), msg=msg)
+
+
+@app.post("/applications/{app_id}/rounds")
+def application_round_add(app_id: int):
+    need(db.q1("SELECT id FROM applications WHERE id = ?", (app_id,)))
+    round_id = tracker.add_round(app_id)
+    return go(_round_url(app_id, round_id), msg="A new round. Give it a name and a date, and paste the case if they gave you one.")
+
+
+@app.post("/applications/{app_id}/rounds/{round_id}")
+async def application_round_save(request: Request, app_id: int, round_id: int):
+    f = await form(request)
+    rnd = need(tracker.get_round(app_id, round_id))
+    when = " ".join(x for x in (f.get("date", "").strip(), f.get("time", "").strip()) if x) if f.get("date") else None
+    tracker.update_round(app_id, round_id, f.get("name"), when, f.get("assignment"))
+    case_changed = (f.get("assignment") or "").strip() != (rnd["assignment"] or "").strip()
+    msg = "Saved. Prepare again for notes that include what you changed." if rnd["prep"] and case_changed else "Saved."
+    return go(_round_url(app_id, round_id), msg=msg)
+
+
+@app.post("/applications/{app_id}/rounds/{round_id}/delete")
+def application_round_delete(app_id: int, round_id: int):
+    rnd = need(tracker.get_round(app_id, round_id))
+    tracker.delete_round(app_id, round_id)
+    return go(_round_url(app_id, None), msg=f"Removed “{rnd['name']}”. You can undo it under History.")
 
 
 @app.post("/applications/{app_id}/followup")

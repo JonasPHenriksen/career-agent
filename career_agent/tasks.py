@@ -126,7 +126,7 @@ def _handlers() -> dict:
         "revise_application": lambda p: writer.revise(p["application_id"], p["instructions"], p.get("part", "letter"),
                                                       asked=p.get("asked")),
         "check_application": lambda p: writer.run_checks(p["application_id"], full=bool(p.get("full"))),
-        "interview_prep": lambda p: writer.interview_prep(p["application_id"], p.get("instructions")),
+        "interview_prep": lambda p: writer.interview_prep(p["application_id"], p.get("instructions"), p.get("round_id")),
         "followup": lambda p: writer.followup(p["application_id"]),
         "classify_response": lambda p: tracker.classify_response(p["application_id"], p["text"]),
         "poll_source": lambda p: sources.poll(p["source_id"]),

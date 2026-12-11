@@ -105,6 +105,7 @@ class FakeProvider:
     def __init__(self):
         self.calls = []
         self.same_job = 0  # 1: the model is certain a copy is the same opening (jobs.confirm_repeat, ask_same_job)
+        self.reply = {}  # what tracker.classify_response reads a reply as, over a standard rejection
 
     def complete(self, system, user, schema, max_tokens):
         self.calls.append((system, user, schema))
@@ -246,7 +247,8 @@ class FakeProvider:
                 {"n": 1, "problem": "unchanged", "plainer": "Kære Mette"}]}
         if schema is tracker.RESPONSE_SCHEMA:
             return {"type": "rejected_generic", "summary": "Standard rejection.", "feedback": "", "personalized": False,
-                    "date": "", "interview_at": "", "next_step": ""}
+                    "date": "", "interview_at": "", "next_step": "", "new_round": False, "round_name": "",
+                    "assignment": "", **self.reply}
         if schema is sources.TRIAGE_SCHEMA:  # the first screening keeps listing 0; the second opinion agrees with it
             import re
             ns = [int(n) for n in re.findall(r"^(\d+)\. ", user.split("LISTINGS:")[-1], re.M)]

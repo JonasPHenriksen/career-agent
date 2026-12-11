@@ -179,7 +179,7 @@
     <h2>Interviews &amp; offers</h2>
     <ul class="list">
       {% for a in interviews %}
-      <li><div class="grow"><a class="title" href="/applications/{{ a.id }}?tab=interview">{{ a.job_title }}</a><span class="meta">{{ employer(a) }} · {{ 'Offer!' if a.status == 'offer' else 'Interviewing' }}</span></div>
+      <li><div class="grow"><a class="title" href="/applications/{{ a.id }}?tab=interview">{{ a.job_title }}</a><span class="meta">{{ employer(a) }} · {{ 'Offer!' if a.status == 'offer' else 'Interviewing' }}{% if a.round and a.status != 'offer' %} · {{ a.round.name }}{% if a.round.at %} {{ a.round.at|round_when }}{% endif %}{% endif %}</span></div>
         <a class="btn small" href="/applications/{{ a.id }}?tab=interview">Prep</a></li>
       {% endfor %}
     </ul>
