@@ -95,6 +95,46 @@ def test_interview_notes_can_be_changed_and_changed_back(fake):
     assert prep() == "Changed notes."
 
 
+def test_interview_notes_can_be_edited_in_the_text(fake):
+    import html
+
+    _, _, app_id = _seed()
+    c = TestClient(app)
+    writer.interview_prep(app_id)
+    rnd = tracker.rounds(app_id)[0]
+    rid, first, made = rnd["id"], rnd["prep"], rnd["made"]
+    url = f"/applications/{app_id}?tab=interview&round={rid}"
+    notes_url = f"/applications/{app_id}/rounds/{rid}/notes"
+    assert "Edit the text" in c.get(url).text
+    page = c.get(url + "&edit=1").text
+    assert 'name="prep"' in page and "Save edits" in page and first in html.unescape(page), "the editor holds the notes"
+    assert "Edit the text" not in page
+
+    r = c.post(notes_url, data={"prep": first + "\r\n- Bring the case on paper.\r\n"}, follow_redirects=False)
+    assert r.status_code == 303 and "edits are saved" in r.headers["location"].replace("+", " ")
+    rnd = tracker.get_round(app_id, rid)
+    assert rnd["prep"] == first + "\n- Bring the case on paper." and rnd["made"] == made
+    page = c.get(url).text
+    assert "You edited the text" in page and "Bring the case on paper." in page and "Back to the previous notes" in page
+    c.post(notes_url, data={"prep": rnd["prep"] + "\n- Arrive ten minutes early."})
+    assert db.jload(tracker.get_round(app_id, rid)["prep_before"])["text"] == first, \
+        "edits one after another keep the way back to the notes before you started"
+
+    c.post(f"/applications/{app_id}/prep-swap", data={"round_id": rid})
+    assert tracker.get_round(app_id, rid)["prep"] == first
+    page = c.get(url).text
+    assert "before your edits" in page and "Use your edited notes" in page
+    c.post(f"/applications/{app_id}/prep-swap", data={"round_id": rid})
+    edited = tracker.get_round(app_id, rid)["prep"]
+    assert edited.endswith("- Arrive ten minutes early.")
+
+    r = c.post(notes_url, data={"prep": "  \r\n "}, follow_redirects=False)
+    assert "edit=1" in r.headers["location"] and tracker.get_round(app_id, rid)["prep"] == edited, "empty notes are refused"
+    r = c.post(notes_url, data={"prep": edited}, follow_redirects=False)
+    assert "Nothing changed" in r.headers["location"].replace("+", " ")
+    assert c.post(f"/applications/{app_id}/rounds/{rid + 99}/notes", data={"prep": "x"}).status_code == 404
+
+
 CASE = "Forbered en kort, mundtlig præsentation: kundeservice modtager B2B-ordrer som PDF i en mail og taster dem ind i D365."
 
 

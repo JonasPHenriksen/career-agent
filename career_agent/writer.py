@@ -1271,6 +1271,22 @@ def prep_swap(app_id: int, round_id: int) -> dict | None:
     return flipped
 
 
+def prep_edit(app_id: int, round_id: int, text: str) -> bool:
+    """Your own edits to a round's notes. The notes before them stay one click back; edits saved one after another
+    keep the same way back, to the notes as they were before you started editing. False when nothing changed."""
+    rnd = tracker.get_round(app_id, round_id)
+    if not rnd or text == (rnd["prep"] or ""):
+        return False
+    before = db.jload(rnd["prep_before"], None)
+    if not (before and before.get("edited") and not before.get("reverted") and before.get("text")):
+        before = {"text": rnd["prep"] or "", "asked": None, "edited": True, "made": db.jload(rnd["made"], None)}
+    patch = {"prep": text, "updated_at": db.now()}
+    if before["text"]:
+        patch["prep_before"] = db.jdump({**before, "at": db.now()})
+    db.update("interview_rounds", rnd["id"], patch)
+    return True
+
+
 def followup(app_id: int) -> dict:
     app = tracker.app_with_job(app_id)
     job = jobs.get(app["job_id"])

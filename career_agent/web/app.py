@@ -676,7 +676,8 @@ def _round_view(app_id: int, round_id: str) -> tuple[list[dict], dict | None]:
 
 
 @app.get("/applications/{app_id}")
-def application(request: Request, app_id: int, tab: str = "", round: str = ""):  # noqa: A002 - the address says round
+def application(request: Request, app_id: int, tab: str = "", round: str = "",  # noqa: A002 - the address says round
+                edit: str = ""):
     a = need(tracker.app_with_job(app_id))
     job = jobs.get(a["job_id"])
     if job:
@@ -717,7 +718,7 @@ def application(request: Request, app_id: int, tab: str = "", round: str = ""): 
         except Exception as e:  # noqa: BLE001 - a CV that can't be typeset still has to be editable
             cv_error = str(e)[:300]
     return render(request, "application.html", a=a, job=job, tab=tab, tabs=APP_TABS, claims=claims, facts=facts, made=made,
-                  rev=compare.revision(a), rounds=rounds, rnd=rnd,
+                  rev=compare.revision(a), rounds=rounds, rnd=rnd, editing=bool(edit and rnd),
                   cv_data=cv_data, cv_json=json.dumps(cv_data, ensure_ascii=False, indent=2) if cv_data else "",
                   cv_pages=cv_pages, cv_error=cv_error, cv_base=cvdata.base_for(a["language"]), look=look, design_primary=cvrender.design()["primary"],
                   v=db.jload(a["voice"], {}) or {}, read=voice.read_notes(a), notes=db.jload(a["writer_notes"], []) or [],
@@ -1162,6 +1163,20 @@ async def application_prep_swap(request: Request, app_id: int):
         return go(_round_url(app_id, rnd["id"]), err="There are no earlier notes to go back to.")
     msg = "Back to the notes before the change." if swapped["reverted"] else "The changed notes are back."
     return go(_round_url(app_id, rnd["id"]), msg=msg)
+
+
+@app.post("/applications/{app_id}/rounds/{round_id}/notes")
+async def application_round_notes(request: Request, app_id: int, round_id: int):
+    """Your own edits to a round's notes, typed straight into the text."""
+    f = await form(request)
+    rnd = need(tracker.get_round(app_id, round_id))
+    text = (f.get("prep") or "").replace("\r\n", "\n").strip()
+    if not text:
+        return go(_round_url(app_id, rnd["id"]) + "&edit=1",
+                  err="The notes can't be empty. For fresh notes use Prepare again; to drop the round, Remove this round.")
+    if not writer.prep_edit(app_id, rnd["id"], text):
+        return go(_round_url(app_id, rnd["id"]), msg="Nothing changed.")
+    return go(_round_url(app_id, rnd["id"]), msg="Your edits are saved. The notes before them are one click back.")
 
 
 @app.post("/applications/{app_id}/rounds")

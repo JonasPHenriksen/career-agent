@@ -551,8 +551,16 @@
 </nav>
 <div class="split">
 <section class="card">
-  <div class="card-head"><h2>{{ rnd.name }}{% if rnd.at %} <span class="text-2">· {{ rnd.at|round_when }}</span>{% endif %}</h2>{{ made_by(rnd.made_by, 'Prepared') }}</div>
-  {% if not rnd.prep %}
+  <div class="card-head"><h2>{{ rnd.name }}{% if rnd.at %} <span class="text-2">· {{ rnd.at|round_when }}</span>{% endif %}</h2>
+    <div class="row">{{ made_by(rnd.made_by, 'Prepared') }}{% if rnd.prep and not editing %}<a class="btn small ghost" href="?tab=interview&round={{ rnd.id }}&edit=1">Edit the text</a>{% endif %}</div></div>
+  {% if rnd.prep and editing %}
+  <form method="post" action="/applications/{{ a.id }}/rounds/{{ rnd.id }}/notes">
+    <div class="field"><label for="prep">Your notes <span class="hint">· ## heading, - bullet, **bold**; [#112] points to a fact in your profile</span></label>
+      <textarea id="prep" name="prep" class="editor" style="min-height:70vh" autofocus>{{ rnd.prep }}</textarea></div>
+    <div class="row"><button class="btn primary">Save edits</button><a class="btn ghost" href="?tab=interview&round={{ rnd.id }}">Cancel</a></div>
+    <p class="small text-2">The notes as they are now stay one click back, under “Back to the previous notes”.</p>
+  </form>
+  {% elif not rnd.prep %}
   <p class="text-2">{% if earlier %}Notes for this round only: what's new since {{ earlier[-1].name }}{% if rnd.assignment %}, and a talk outline for the case they asked you to prepare, with the questions to ask them about it{% endif %}. They build on your notes from the earlier rounds instead of repeating them.{% else %}A short cheat sheet: what they're about, the questions most likely to come up with the point to make in each, and good questions to ask them.{% if rnd.assignment %} With a talk outline for the case they asked you to prepare.{% endif %}{% endif %}</p>
   {% if not rnd.assignment %}<p class="small text-2">Did they ask you to prepare a case, a test or a presentation? Paste it under This round first, so the notes cover it.</p>{% endif %}
   <form method="post" action="/applications/{{ a.id }}/prep" class="row end"><input type="hidden" name="round_id" value="{{ rnd.id }}">{{ model_picker() }}<button class="btn primary" data-busy="Preparing…">Prepare me</button></form>
@@ -560,9 +568,9 @@
   {% set before = rnd.before %}
   {% if before %}
   <div class="row small" style="margin:0 0 .8rem">
-    {% if before.reverted %}<span class="pill">Earlier notes</span> You went back to the notes before {{ 'your change' if before.asked else 'preparing again' }}.
-    {% else %}<span class="pill accent">Changed</span> {% if before.asked %}As you asked: <q>{{ before.asked|truncate(160) }}</q>{% else %}Prepared again{% endif %}, {{ before.at|local_dt }}.{% endif %}
-    <form method="post" action="/applications/{{ a.id }}/prep-swap" class="inline"><input type="hidden" name="round_id" value="{{ rnd.id }}"><button class="btn small ghost">{{ 'Use the changed notes' if before.reverted else 'Back to the previous notes' }}</button></form>
+    {% if before.reverted %}<span class="pill">Earlier notes</span> You went back to the notes before {{ 'your edits' if before.edited else ('your change' if before.asked else 'preparing again') }}.
+    {% else %}<span class="pill accent">Changed</span> {% if before.edited %}You edited the text{% elif before.asked %}As you asked: <q>{{ before.asked|truncate(160) }}</q>{% else %}Prepared again{% endif %}, {{ before.at|local_dt }}.{% endif %}
+    <form method="post" action="/applications/{{ a.id }}/prep-swap" class="inline"><input type="hidden" name="round_id" value="{{ rnd.id }}"><button class="btn small ghost">{{ ('Use your edited notes' if before.edited else 'Use the changed notes') if before.reverted else 'Back to the previous notes' }}</button></form>
   </div>
   {% endif %}
   <div class="prose">{{ rnd.prep|md }}</div>
