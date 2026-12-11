@@ -203,7 +203,7 @@
 {% endif %}
 <div class="review">
   <section class="card pane" aria-label="The job post">
-    <div class="card-head"><h2>The job post</h2>{% if a.job_url %}<a class="small" href="{{ a.job_url }}" target="_blank" rel="noopener">Open the ad</a>{% endif %}</div>
+    <div class="card-head"><h2>The job post</h2>{% if a.job_url %}<a class="small" href="{{ a.job_url|href }}" target="_blank" rel="noopener">Open the ad</a>{% endif %}</div>
     {% if job.f.summary %}<p class="small">{{ job.f.summary }}</p>{% endif %}
     {% if job.d.requirements %}<h3>Must-haves</h3><ul class="tight">{% for r in job.d.requirements %}<li>{{ r }}</li>{% endfor %}</ul>{% endif %}
     {% if job.d.nice_to_have %}<h3>Nice to have</h3><ul class="tight">{% for r in job.d.nice_to_have %}<li>{{ r }}</li>{% endfor %}</ul>{% endif %}
@@ -352,7 +352,8 @@
       <h2>Verdict</h2>
       {% if claims %}
         <p>{{ claims.summary }}</p>
-        <p class="small muted">Checked {{ claims.checked_at|ago }}. Edited since? Check what changed: only new or changed sentences and lines are read again, and the rest keep their verdict.</p>
+        {% if unchecked %}<p><span class="pill warn">{{ unchecked }} sentence{{ 's' if unchecked != 1 }} or line{{ 's' if unchecked != 1 }} not checked</span> This check doesn't cover {{ 'them' if unchecked != 1 else 'it' }}: the letter or CV has changed since, or the check came back without a verdict.</p>{% endif %}
+        <p class="small muted">Checked {{ claims.checked_at|ago }}. {{ 'Check what changed' if unchecked else 'Edited since? Check what changed' }}: only new or changed sentences and lines are read again, and the rest keep their verdict.</p>
       {% else %}<p class="text-2">Not checked yet.</p>{% endif %}
       <form method="post" action="/applications/{{ a.id }}/check" class="row">{{ model_picker() }}<button class="btn small" data-busy="Checking…">{{ 'Check what changed' if claims else 'Run fact check' }}</button>{% if claims %}<button class="btn small ghost" name="full" value="1" data-busy="Checking…" title="Every sentence and line, as if for the first time">Check everything again</button>{% endif %}{{ made_by(made.check, 'Last checked') }}</form>
     </section>
@@ -439,7 +440,8 @@
     <li><strong>Read it once more.</strong>
       {% set cnt = claims.get('counts', {}) %}
       {% if cnt.get('unsupported') or cnt.get('partly') %}<div class="small" style="margin-top:.3rem"><span class="pill warn">{{ cnt.get('unsupported', 0) + cnt.get('partly', 0) }} claim(s) to check</span> <a href="?tab=check">Open the fact check</a></div>
-      {% elif claims %}<div class="small text-2">The fact check found nothing unsupported.</div>{% endif %}
+      {% elif claims and not unchecked %}<div class="small text-2">The fact check found nothing unsupported.</div>{% endif %}
+      {% if unchecked %}<div class="small" style="margin-top:.3rem"><span class="pill warn">{{ unchecked }} sentence{{ 's' if unchecked != 1 }} or line{{ 's' if unchecked != 1 }} not fact-checked</span> Changed since the last check, most likely. <a href="?tab=check">Check what changed</a></div>{% endif %}
       {% if a.status in ('draft', 'drafting') %}<form method="post" action="/applications/{{ a.id }}/status" style="margin-top:.5rem"><input type="hidden" name="status" value="ready"><button class="btn small">Mark as ready to send</button></form>{% endif %}
     </li>
     <li><strong>Download the documents</strong>
@@ -459,7 +461,7 @@
     </li>
     <li><strong>Send it</strong> <span class="text-2">(you press the final button: nothing is sent without you)</span>
       <div class="row" style="margin-top:.4rem">
-        {% if a.apply_url or a.job_url %}<a class="btn primary" href="{{ a.apply_url or a.job_url }}" target="_blank" rel="noopener noreferrer">Open the application page ↗</a>{% endif %}
+        {% if a.apply_url or a.job_url %}<a class="btn primary" href="{{ (a.apply_url or a.job_url)|href }}" target="_blank" rel="noopener noreferrer">Open the application page ↗</a>{% endif %}
         <button type="button" class="btn ghost" data-copy="#lettertext">Copy letter text</button>
       </div>
       <textarea id="lettertext" hidden>{{ a.letter or '' }}</textarea>

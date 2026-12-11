@@ -13,6 +13,8 @@ from . import fetch
 
 CACHE_SECONDS = 24 * 3600
 _cache: dict[str, tuple[float, list[tuple[bool, str]]]] = {}
+UNREADABLE_SECONDS = 3600  # a site whose rules couldn't be read is asked for them again after this long
+_unreadable: dict[str, tuple[float, str, int | None]] = {}
 
 
 def parse(text: str) -> list[tuple[bool, str]]:
@@ -37,10 +39,29 @@ def parse(text: str) -> list[tuple[bool, str]]:
 
 
 def _matches(pattern: str, path: str) -> bool:
-    rx = re.escape(pattern).replace(r"\*", ".*")
-    if rx.endswith(r"\$"):
-        rx = rx[:-2] + "$"
-    return re.match(rx, path) is not None
+    """Whether a rule's pattern covers the path: `*` stands for anything, a `$` at the end ends the address, and
+    without it the pattern only has to match the start. Matched by hand, a step at a time: as a regular expression
+    a rule with many stars ("/*a*a*a*a*a*a*b") took seconds on one address and froze the whole app (2026-12-11)."""
+    if pattern.endswith("$"):
+        pattern = pattern[:-1]
+    else:
+        pattern += "*"
+    pattern = re.sub(r"\*+", "*", pattern)
+    p = s = 0
+    star, mark = -1, 0  # the last star seen, and how far into the path it has been stretched
+    while s < len(path):
+        if p < len(pattern) and pattern[p] == "*":
+            star, mark = p, s
+            p += 1
+        elif p < len(pattern) and pattern[p] == path[s]:
+            p += 1
+            s += 1
+        elif star >= 0:
+            mark += 1
+            p, s = star + 1, mark
+        else:
+            return False
+    return pattern[p:] in ("", "*")
 
 
 def blocking_rule(rules: list[tuple[bool, str]], url: str) -> str | None:
@@ -56,22 +77,34 @@ def blocking_rule(rules: list[tuple[bool, str]], url: str) -> str | None:
 
 
 def rules_for(url: str) -> list[tuple[bool, str]]:
-    """The site's rules, read at most once a day. No robots.txt (or an unreadable one) means no rules. Raises
-    fetch.FetchError only when the site can't be reached, so the caller tries again later instead of guessing."""
+    """The site's rules, read at most once a day. No robots.txt (the site says there is none) means no rules. Raises
+    fetch.FetchError when the rules can't be read just now: the site can't be reached, its server fails (5xx) or it
+    asks to slow down (429). The caller then tries again later instead of guessing: a site whose rules can't be
+    read is not read (RFC 9309 says to assume it forbids everything meanwhile)."""
     p = urlparse(url)
     origin = f"{p.scheme}://{p.netloc.lower()}"
     hit = _cache.get(origin)
     if hit and time.monotonic() - hit[0] < CACHE_SECONDS:
         return hit[1]
+    failed = _unreadable.get(origin)
+    if failed and time.monotonic() - failed[0] < UNREADABLE_SECONDS:  # not asked again for every link on a page
+        raise fetch.FetchError(failed[1], later=True, status=failed[2])
     try:
         resp = fetch.get(origin + "/robots.txt", timeout=15, skip_closed=False, obey_robots=False)  # always asked
         text = resp.text if "html" not in resp.headers.get("content-type", "").lower() else ""
     except fetch.FetchError as e:
         if e.connection:
             raise
+        if e.later or (e.status or 0) >= 500:
+            host = p.netloc.lower().removeprefix("www.")
+            message = (f"{host}'s rules for robots couldn't be read just now (HTTP {e.status or 429}), so nothing "
+                       "there is read. It will be tried again later.")
+            _unreadable[origin] = (time.monotonic(), message, e.status)
+            raise fetch.FetchError(message, later=True, status=e.status) from e
         text = ""
     rules = parse(text)
     _cache[origin] = (time.monotonic(), rules)
+    _unreadable.pop(origin, None)
     return rules
 
 

@@ -1,8 +1,10 @@
 """Fetch web pages and turn them into text, JSON-LD and links."""
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
+import socket
 import threading
 import time
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
@@ -25,12 +27,73 @@ class FetchError(Exception):
     unlike a page that's gone or blocked. `gone` is True when the site says there is no such page (404, 410)."""
 
     def __init__(self, message: str, connection: bool = False, later: bool = False, gone: bool = False,
-                 robots: bool = False):
+                 robots: bool = False, status: int | None = None):
         super().__init__(message)
         self.robots = robots  # the site's robots rules don't let the app read this address
         self.connection = connection
         self.later = later
         self.gone = gone
+        self.status = status  # the HTTP status the site answered with, when that is what went wrong
+
+
+# Only the public internet is read. A job feed, an ad or a redirect can name any address, and this app runs on a
+# home server: next to it are the app itself on 127.0.0.1 (no login on that port), cameras, the router. So an
+# address on this computer, the home network or the tailnet is never fetched or opened in the browser (2026-12-11).
+_PUBLIC_FOR = 300  # seconds a host's answer is remembered
+_public_lock = threading.Lock()
+_public_seen: dict[str, tuple[float, bool]] = {}
+
+
+def _resolve(host: str) -> list[str]:
+    """The addresses a host name stands for."""
+    return [info[4][0] for info in socket.getaddrinfo(host, None)]
+
+
+def _global(address: str) -> bool:
+    ip = ipaddress.ip_address(address.split("%")[0])
+    ip = getattr(ip, "ipv4_mapped", None) or ip  # ::ffff:127.0.0.1 is 127.0.0.1
+    return ip.is_global
+
+
+def public(url: str) -> bool:
+    """True when the address is on the public internet: not this computer, a private network, a link-local address
+    or the tailnet (100.64/10), whether written as a number or as a name that resolves to one. A name that can't be
+    resolved counts as public: the request itself then fails as an unreachable site."""
+    host = (urlparse(url).hostname or "").lower()
+    if not host:
+        return False
+    with _public_lock:
+        hit = _public_seen.get(host)
+        if hit and time.monotonic() - hit[0] < _PUBLIC_FOR:
+            return hit[1]
+    try:
+        ok = _global(host)
+    except ValueError:  # a name, not a number
+        try:
+            addresses = _resolve(host)
+            ok = bool(addresses) and all(_global(a) for a in addresses)
+        except (OSError, ValueError):
+            return True
+    with _public_lock:
+        _public_seen[host] = (time.monotonic(), ok)
+    return ok
+
+
+NOT_PUBLIC = "That address is on this computer or a private network. The app only reads pages on the public internet."
+
+
+def web_url(value: str | None) -> str | None:
+    """A web address safe to store and link to, or None: http(s) only, so a `javascript:` or `data:` link a page or
+    a model handed over never becomes something to click. An address written without its scheme ("www.terma.com",
+    as ads often print it) gets https://."""
+    v = " ".join((value or "").split())
+    if not v or " " in v:
+        return None
+    if re.match(r"(?i)https?://[^/\s]+", v):
+        return v
+    if re.fullmatch(r"(?i)[a-z0-9][a-z0-9.-]*\.[a-z]{2,}(?:[/?#]\S*)?", v):
+        return "https://" + v
+    return None
 
 
 # One site is never asked faster than this, however many tasks run at once: three workers reading ads from the
@@ -74,9 +137,18 @@ def _robots_say_no(url: str) -> None:
                          "and paste the ad's text if you want it.", robots=True)
 
 
+# A site that still said "slow down" after both waits is asked once, without the waits, for the next few hours:
+# asking three times, 40 seconds apart, every time a job there is looked at only knocks louder (2026-12-11:
+# kamstrup.com answers 429 to every plain request for a job page, 54 times in three days, while a browser gets in).
+STILL_SLOW_FOR = 6 * 3600
+_still_slow: dict[str, float] = {}
+
+
 def _request(url: str, timeout: float) -> httpx2.Response:
     """One request, at this site's pace, waiting and trying again when it asks robots to slow down (429)."""
-    for wait in (*SLOW_DOWN_WAITS, None):
+    host = urlparse(url).netloc.lower()
+    patient = time.monotonic() - _still_slow.get(host, -STILL_SLOW_FOR) >= STILL_SLOW_FOR
+    for wait in ((*SLOW_DOWN_WAITS, None) if patient else (None,)):
         _pace(url)
         try:
             r = httpx2.get(url, headers=HEADERS, follow_redirects=False, timeout=timeout)
@@ -87,9 +159,12 @@ def _request(url: str, timeout: float) -> httpx2.Response:
         except httpx2.HTTPError as e:
             raise FetchError(f"Couldn't load the page ({e.__class__.__name__}).") from e
         if r.status_code != 429:
+            _still_slow.pop(host, None)
             return r
         if wait is None:
-            raise FetchError("The site asked robots to slow down (HTTP 429). It will be tried again later.", later=True)
+            _still_slow[host] = time.monotonic()
+            raise FetchError("The site asked robots to slow down (HTTP 429). It will be tried again later.",
+                             later=True, status=429)
         time.sleep(_retry_after(r, wait))
 
 
@@ -101,6 +176,8 @@ def get(url: str, timeout: float = 25, skip_closed: bool = True, obey_robots: bo
     if urlparse(url).scheme not in ("http", "https"):
         raise FetchError("Only http(s) links can be fetched.")
     for _ in range(MAX_REDIRECTS + 1):
+        if not public(url):  # each address on the way: a redirect can point inwards too
+            raise FetchError(NOT_PUBLIC)
         if skip_closed:
             from . import access
 
@@ -128,7 +205,7 @@ def get(url: str, timeout: float = 25, skip_closed: bool = True, obey_robots: bo
     if r.status_code in (404, 410):
         raise FetchError("Page not found. The ad may have been taken down.", gone=True)
     if r.status_code >= 400:
-        raise FetchError(f"The site answered HTTP {r.status_code}.")
+        raise FetchError(f"The site answered HTTP {r.status_code}.", status=r.status_code)
     return r
 
 
@@ -140,11 +217,14 @@ def post_json(url: str, payload: dict, timeout: float = 25, page: str | None = N
     two weeks of fine runs: a bot wall, not a request to slow down, since the app asks for data and got a page."""
     if urlparse(url).scheme not in ("http", "https"):
         raise FetchError("Only http(s) links can be fetched.")
+    if not public(url):
+        raise FetchError(NOT_PUBLIC)
     headers = {**HEADERS, "Accept": "application/json", "Content-Type": "application/json"}
     for wait in (*SLOW_DOWN_WAITS, None):
         _pace(url)
         try:
-            r = httpx2.post(url, json=payload, headers=headers, follow_redirects=True, timeout=timeout)
+            # Not sent on: a redirect would post again wherever it points, this computer included, unasked
+            r = httpx2.post(url, json=payload, headers=headers, follow_redirects=False, timeout=timeout)
         except httpx2.TimeoutException as e:
             raise FetchError("The site took too long to answer.", connection=True) from e
         except httpx2.TransportError as e:
@@ -164,6 +244,9 @@ def post_json(url: str, payload: dict, timeout: float = 25, page: str | None = N
                          "list). It's on the list of sites the app can't read, and is looked at again in a week.")
     if r.status_code == 429:
         raise FetchError("The site asked robots to slow down (HTTP 429). It will be tried again later.", later=True)
+    if 300 <= r.status_code < 400:
+        raise FetchError(f"The site's job list has moved (HTTP {r.status_code}). Open the career site and add its "
+                         "address again under Job sources.")
     if r.status_code >= 400:
         raise FetchError(f"The site answered HTTP {r.status_code} for its job list.")
     return r

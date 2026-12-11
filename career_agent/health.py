@@ -206,7 +206,15 @@ def _still_listing(s: dict) -> bool:
     can look the same while its reading misses the jobs, so a page needs its links accounted for instead
     (_nothing_new_on_page)."""
     m = _LISTINGS.match(s["last_status"] or "")
-    return s["kind"] in ("rss", "workday") and bool(m) and int(m.group(1)) > 0
+    if s["kind"] in ("rss", "workday"):
+        return bool(m) and int(m.group(1)) > 0
+    # A job board's own results page is read by its layout, like a feed (sources.poll keeps no links for it): while
+    # it lists jobs, or shows the same list as at the last look, it works. A small area (Jobindex's IT jobs in
+    # Hedensted) simply posts rarely, and would be called quiet after three weeks without a new job.
+    from . import collect
+
+    return s["kind"] == "page" and bool(collect.site_for(s["url"])) and (
+        (bool(m) and int(m.group(1)) > 0) or s["last_status"] == "unchanged since the last look")
 
 
 def _nothing_new_on_page(s: dict) -> bool:

@@ -464,6 +464,8 @@ def _unseen(items: list[dict], seen: set[str]) -> list[dict]:
     fresh = []
     for it in items:
         url = fetch.canonical_url(it["url"])
+        if not url.startswith(("http://", "https://")):
+            continue  # a card whose link isn't a web address (javascript:, mailto:) is no job to open or read
         if url in seen or db.q1("SELECT 1 FROM jobs WHERE url = ?", (url,)):
             continue
         seen.add(url)

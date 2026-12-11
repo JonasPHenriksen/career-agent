@@ -310,6 +310,13 @@ def _apply_reverse(conn, ch: dict, force: bool) -> tuple[str | None, bool]:
         return None, True
     # it was deleted: bring it back with its old id
     if row is not None:
+        if _differs(row, before):
+            # Something else has that number now (the newest row's number is given out again once it's deleted), or
+            # it was brought back and changed since. Putting the old one back would delete what is there, so there
+            # is no "undo anyway" for it (2026-12-11: it removed an unrelated to-do, and on a job it would have taken
+            # the job's application along).
+            raise Conflict([f"{what} can't be put back: its place is taken by something that exists now (another "
+                            "item, or this one brought back and changed since)"], forceable=False)
         if not force:
             return f"{what} exists again (it was restored or re-added since)", False
         conn.execute(f"DELETE FROM {_q(table)} WHERE {_q(pk)} = ?", (key,))
@@ -398,8 +405,11 @@ def daily_copy(keep: int = KEEP_DAILY_COPIES) -> str | None:
             db.connect().backup(dst)
         finally:
             dst.close()
+        tmp.chmod(0o600)  # yours alone, like the database it copies
         shutil.move(tmp, path)
         made = str(path)
     for old in sorted(folder.glob("career-*.db"))[:-keep]:
         old.unlink(missing_ok=True)
+        for side in ("-wal", "-shm"):  # left behind when a copy was opened to look at
+            old.with_name(old.name + side).unlink(missing_ok=True)
     return made

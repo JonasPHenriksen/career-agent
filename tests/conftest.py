@@ -1,8 +1,10 @@
 """Test setup: a throwaway data folder and a fake model that returns canned, schema-shaped answers."""
 from __future__ import annotations
 
+import atexit
 import json
 import os
+import shutil
 import tempfile
 
 os.environ["CAREER_AGENT_SECRETS"] = "file"
@@ -11,6 +13,8 @@ os.environ["CAREER_AGENT_DATA"] = tempfile.mkdtemp(prefix="career-agent-tests-")
 os.environ["CAREER_AGENT_NO_NOTIFY"] = "1"
 os.environ["CAREER_AGENT_NO_OLLAMA_START"] = "1"
 os.environ["OLLAMA_MODELS"] = tempfile.mkdtemp(prefix="no-ollama-models-")  # never the models on this Mac
+for _folder in (os.environ["CAREER_AGENT_DATA"], os.environ["OLLAMA_MODELS"]):  # gone again when the run ends
+    atexit.register(shutil.rmtree, _folder, ignore_errors=True)
 os.environ.pop("ANTHROPIC_API_KEY", None)
 
 import pytest  # noqa: E402
@@ -325,6 +329,11 @@ def no_network(monkeypatch):
         raise fetch.httpx2.ConnectError("No network in tests.")
 
     monkeypatch.setattr(fetch.httpx2, "get", offline)
+    # No name is looked up either: every pretend site is on the public internet (fetch.public); an address written
+    # as a number is still judged for what it is.
+    monkeypatch.setattr(fetch, "_resolve", lambda host: ["93.184.216.34"])
+    fetch._public_seen.clear()
+    fetch._still_slow.clear()
 
 
 @pytest.fixture(autouse=True)

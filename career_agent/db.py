@@ -487,6 +487,30 @@ MIGRATIONS: list[str] = [
     ALTER TABLE applications DROP COLUMN interview_prep;
     ALTER TABLE applications DROP COLUMN prep_before;
     """,
+    # 26: what the review of 2026-12-11 found in the data.
+    # - Two indexes: without them every company's numbers and every source's newest job meant reading the whole jobs
+    #   table (Companies and Insights took 8 seconds each, the Jobs list 2.5).
+    # - Letters saved from the browser kept its CR LF line breaks; they are LF like everything else now.
+    # - A website or apply link stored without its https:// ("www.terma.com") gets it; one that is no web address
+    #   at all is dropped, since it becomes a link you click (fetch.web_url does the same for new ones).
+    """
+    CREATE INDEX IF NOT EXISTS jobs_company ON jobs(company_id);
+    CREATE INDEX IF NOT EXISTS jobs_source ON jobs(source_id, created_at);
+    UPDATE applications SET letter = replace(replace(letter, char(13) || char(10), char(10)), char(13), char(10))
+      WHERE instr(letter, char(13)) > 0;
+    UPDATE applications SET cv = replace(replace(cv, char(13) || char(10), char(10)), char(13), char(10))
+      WHERE instr(cv, char(13)) > 0;
+    UPDATE applications SET subject = trim(replace(replace(subject, char(13), ''), char(10), ' '))
+      WHERE instr(subject, char(13)) > 0;
+    UPDATE companies SET website = 'https://' || website
+      WHERE website NOT LIKE 'http://%' AND website NOT LIKE 'https://%' AND website LIKE '%_.__%'
+        AND website NOT LIKE '% %' AND website NOT LIKE '%:%' AND website NOT LIKE '%@%';
+    UPDATE companies SET website = NULL WHERE website NOT LIKE 'http://%' AND website NOT LIKE 'https://%';
+    UPDATE jobs SET apply_url = 'https://' || apply_url
+      WHERE apply_url NOT LIKE 'http://%' AND apply_url NOT LIKE 'https://%' AND apply_url LIKE '%_.__%'
+        AND apply_url NOT LIKE '% %' AND apply_url NOT LIKE '%:%' AND apply_url NOT LIKE '%@%';
+    UPDATE jobs SET apply_url = NULL WHERE apply_url NOT LIKE 'http://%' AND apply_url NOT LIKE 'https://%';
+    """,
 ]
 
 

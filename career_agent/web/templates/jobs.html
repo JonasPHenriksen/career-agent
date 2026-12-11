@@ -5,7 +5,7 @@
 <header class="page-head">
   <div>
     <h1>Jobs</h1>
-    <p class="sub">Every job is read, scored against your real experience, and ranked. The best-ranked get drafted automatically.</p>
+    <p class="sub">Every job is read, scored against your real experience, and ranked.</p>
   </div>
 </header>
 
@@ -108,6 +108,9 @@
     </div>
   </div>
   {% endfor %}
+  {% if total > rows|length %}
+  <p class="small muted" style="margin:.8rem 0 0">Showing the first {{ rows|length }} of {{ total }} in this order. Search, or sort another way, to reach the rest.</p>
+  {% endif %}
   {% else %}
   <p class="empty">{% if view == 'inbox' and q %}No jobs in your inbox match your search.{% elif view == 'inbox' %}Your inbox is empty. Paste a job link above, or <a href="/settings#sources">watch a job search</a> to have jobs arrive automatically.{% else %}Nothing here.{% endif %}</p>
   {% endif %}

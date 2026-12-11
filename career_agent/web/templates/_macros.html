@@ -43,7 +43,7 @@
   <div class="field"><label for="{{ key }}-to">To</label>
     {% if mail.to %}<div class="copy-line"><input id="{{ key }}-to" type="text" value="{{ mail.to }}" readonly><button type="button" class="btn small ghost" data-copy="#{{ key }}-to">Copy</button></div>
       {% if mail.phone %}<div class="small text-2" style="margin-top:.3rem">Phone{% if mail.name %} ({{ mail.name }}){% endif %}: <a href="tel:{{ mail.phone|replace(' ', '') }}">{{ mail.phone }}</a></div>{% endif %}
-    {% else %}<p class="small text-2" style="margin:0">{{ mail.no_address }}{% if mail.link %} <a href="{{ mail.link }}" target="_blank" rel="noopener noreferrer">Open the ad</a>{% endif %}</p>{% endif %}
+    {% else %}<p class="small text-2" style="margin:0">{{ mail.no_address }}{% if mail.link %} <a href="{{ mail.link|href }}" target="_blank" rel="noopener noreferrer">Open the ad</a>{% endif %}</p>{% endif %}
   </div>
   <div class="field"><label for="{{ key }}-subject">Subject</label>
     <div class="copy-line"><input id="{{ key }}-subject" type="text" value="{{ mail.subject }}"><button type="button" class="btn small ghost" data-copy="#{{ key }}-subject">Copy</button></div>
@@ -79,7 +79,7 @@
   <div class="row" style="margin-top:.5rem">
     <form method="post" action="/jobs/{{ job.id }}/check" class="inline"><button class="btn small" data-busy="Checking…">Check again</button></form>
     <form method="post" action="/jobs/{{ job.id }}/still-open" class="inline"><button class="btn small ghost" title="The ad moved, or the check got it wrong">It's still open</button></form>
-    {% if job.url %}<a class="small" href="{{ job.url }}" target="_blank" rel="noopener noreferrer">Open the ad</a>{% endif %}
+    {% if job.url %}<a class="small" href="{{ job.url|href }}" target="_blank" rel="noopener noreferrer">Open the ad</a>{% endif %}
     {% if not app or app.status in ('drafting', 'draft', 'ready') %}
     <form method="post" action="/jobs/{{ job.id }}/remove-gone" class="inline" style="margin-left:auto" data-confirm="Remove this job{{ ' and your draft application' if app }}? Nothing has been sent. You can undo it under History.">
       <input type="hidden" name="next" value="{{ next }}"><button class="btn small danger">Remove{{ ' job and draft' if app else ' job' }}</button></form>
@@ -103,9 +103,9 @@
 <div class="card warn" role="note" style="margin-bottom:1rem">
   <strong>This ad has been up since {{ u.since|nice_date }}, {{ (u.age_days / 30.4)|round|int }} months without a deadline.</strong>
   It may be a role they hire for all year round, one that's hard to fill, or one they forgot to take down. Ask whether it's still open before you spend time on it (it isn't drafted automatically; press Write when you've heard back):
-  {% if job.contact_name or job.contact_email or job.contact_phone %}{{ job.contact_name or '' }}{% if job.contact_email %} <a href="mailto:{{ job.contact_email }}">{{ job.contact_email }}</a>{% endif %}{% if job.contact_phone %} <a href="tel:{{ job.contact_phone|replace(' ', '') }}">{{ job.contact_phone }}</a>{% endif %}.
+  {% if job.contact_name or job.contact_email or job.contact_phone %}{{ job.contact_name or '' }}{% if job.contact_email %} {{ job.contact_email }}{% endif %}{% if job.contact_phone %} <a href="tel:{{ job.contact_phone|replace(' ', '') }}">{{ job.contact_phone }}</a>{% endif %}.
   {% else %}the ad names no contact, so use the employer's general address or phone.{% endif %}
-  {% if job.url %}<a class="small" href="{{ job.url }}" target="_blank" rel="noopener noreferrer">Open the ad</a>{% endif %}
+  {% if job.url %}<a class="small" href="{{ job.url|href }}" target="_blank" rel="noopener noreferrer">Open the ad</a>{% endif %}
   {{ ask_email(job, open=true) }}
 </div>
 {% endif %}

@@ -221,10 +221,15 @@ def refresh(app_id: int) -> None:
         db.update("applications", app_id, {**patch, "updated_at": db.now()})
 
 
-def set_status(app_id: int, status: str) -> None:
+def set_status(app_id: int, status: str) -> bool:
+    """Set the status from the menu. False when it can't be: an application that has been sent doesn't go back to a
+    draft this way (it would count as unsent, and could then be deleted with its replies); KEPT_NOTE says what to do
+    when it was marked sent by mistake."""
     app = app_with_job(app_id)
     if not app or status not in STATUS_LABELS or app["status"] == status:
-        return
+        return True
+    if status in UNSENT and (app["applied_at"] or kept(app["status"])):
+        return False
     event_for_status = {"applied": "applied", "withdrawn": "withdrawn", "accepted": "accepted",
                         "ghosted": "ghosted", "offer": "offer", "interview": "interview_invite",
                         "rejected": "rejected_generic"}
@@ -234,6 +239,7 @@ def set_status(app_id: int, status: str) -> None:
     else:
         db.update("applications", app_id, {"status": status, "updated_at": db.now(),
                                            "closed_at": db.now() if status in CLOSED else None})
+    return True
 
 
 def classify_response(app_id: int, text: str) -> dict:
@@ -296,10 +302,8 @@ def followup_due(a: dict) -> int | None:
         return None
     if db.q1("SELECT 1 FROM events WHERE application_id = ? AND type = 'followup_sent'", (a["id"],)):
         return None
-    try:
-        return (date.today() - date.fromisoformat(a["applied_at"][:10])).days
-    except ValueError:
-        return days
+    sent = db.parse_ts(a["applied_at"])  # kept in UTC; the day it was where you are, like today's date
+    return (date.today() - sent.astimezone().date()).days if sent else days
 
 
 def deadlines_soon(days: int = 7) -> list[dict]:

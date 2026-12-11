@@ -14,8 +14,11 @@ _NO_FNR = re.compile(r"\b(\d{2})(\d{2})(\d{2})(\d{5})\b")
 _SE_PNR = re.compile(r"\b(19|20)?(\d{2})(\d{2})(\d{2})[-+](\d{4})\b")
 _IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){3,7}(?:[ ]?[A-Z0-9]{1,3})?\b")
 _CARD = re.compile(r"\b(?:\d[ -]?){13,19}\b")
-# Danish bank account "reg.nr. 1234 konto 1234567890"
-_DK_ACCOUNT = re.compile(r"(?i)\b(reg\.?\s*(?:nr\.?)?\s*:?\s*)\d{4}([\s,/-]*(?:konto(?:nr\.?)?\s*:?\s*)?)\d{6,10}\b")
+# Danish bank account "reg.nr. 1234 konto 1234567890". Every gap has a limit (wide enough for the tabs and columns
+# of text taken from a PDF): with open-ended gaps, "reg" followed by a thousand spaces (an ad's hidden data can hold
+# that) took seconds to rule out and froze the app (2026-12-11).
+_DK_ACCOUNT = re.compile(r"(?i)\b(reg\.?\s{0,20}(?:nr\.?)?\s{0,20}:?\s{0,20})\d{4}"
+                         r"([\s,/-]{0,20}(?:konto(?:nr\.?)?\s{0,20}:?\s{0,20})?)\d{6,10}\b")
 
 
 def _valid_date(dd: str, mm: str, yy: str) -> bool:

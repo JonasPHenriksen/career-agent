@@ -17,6 +17,10 @@
       }
       try {
         const r = await fetch(url, { headers: { "X-Poll": "1" }, cache: "no-store" });
+        // Sent somewhere else: on a server, the login in front of the app wants you again and answered with its
+        // own page. Loading the whole page shows it; a piece of it swapped in here would stop the updates silently.
+        if (r.redirected) { location.reload(); return; }
+        if (!r.ok) { setTimeout(tick, every); return; }
         if (r.headers.get("X-Done") === "1") {
           if (reloadOnDone) { location.reload(); } else { el.innerHTML = ""; }
           return;
@@ -59,7 +63,7 @@
           try { ok = document.execCommand("copy"); } catch (_) { ok = false; }
           t.remove();
         }
-        if (!ok) { alert("Couldn't copy. Select the text and press ⌘C."); return; }
+        if (!ok) { alert("Couldn't copy. Select the text and press Ctrl+C (⌘C on a Mac)."); return; }
         const old = btn.textContent;
         btn.textContent = "Copied ✓";
         setTimeout(() => (btn.textContent = old), 1600);

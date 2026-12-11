@@ -112,10 +112,10 @@ def test_job_to_application_end_to_end(fake):
     assert a["status"] == "draft" and "Danske Bank" in a["letter"] and a["cv"].startswith("# ")
     assert any("Kubernetes" in n for n in db.jload(a["writer_notes"])), "the gap the letter admits is shown to the user"
     claims = db.jload(a["claims"])
-    assert claims["counts"].get("unsupported") == 1, claims["counts"]
+    assert claims["counts"].get("unsupported") == 2, claims["counts"]
     assert any("12 udviklere" in c["text"] and c["status"] == "unsupported" for c in claims["claims"])
-    assert any("8 udviklere" in c["text"] and c.get("source") and c["status"] == "supported" for c in claims["claims"]), \
-        "a sentence the CV backs is found in the documents"
+    assert any("8 udviklere" in c["text"] and not c.get("source") and c["status"] == "unsupported" for c in claims["claims"]), \
+        "a sentence only your own CV says isn't backed by it: the career database has to hold it"
     assert all(99999 not in c["fact_ids"] for c in claims["claims"]), "invented fact ids are dropped"
     assert not any(c["text"].startswith("Kære") for c in claims["claims"]), "greetings aren't claims"
     assert db.jload(a["voice"])["score"] <= 100

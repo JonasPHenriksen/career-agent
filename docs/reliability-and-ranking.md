@@ -55,6 +55,23 @@ If it gets worse, the bookmark collection still works (it is the user browsing, 
 pasted. Most of the app's value never touches the web: the career database, fit and rank, drafting, fact checks,
 tracking. Worst case, gathering becomes more manual and the rest stays.
 
+## If the model use gets too high
+
+Most of what the app spends on a model goes to finding jobs, not to writing: every listing is screened (twice when
+the first screening would drop it), every kept ad is read, every read ad is scored. Measured in December 2026,
+writing was about an eighth of the output. If the app starts to crowd the plan's limits, the levers are, cheapest
+and safest first:
+
+1. Switch off job sources that have never produced a job worth a letter (the source review every four weeks is the
+   place; no code).
+2. Set ads two levels above yours aside before they are scored (`jobs.level_cap` already knows which).
+3. Lower the effort for the mechanical steps (screening, reading ads, picking links off a page) under Settings →
+   Model and effort for each step.
+4. Make screening stricter, and watch the weekly proof's misses for a few weeks afterwards.
+
+The numbers behind each, and which sources, are in the personal note `data/notes/2026-12-11-if-model-use-gets-too-high.md`
+(not in git). None of it is switched on.
+
 ## Fit and rank
 
 Two scores, kept apart so nothing counts twice:

@@ -24,6 +24,8 @@ log = logging.getLogger("career_agent.adcheck")
 
 CHECK_HOURS = 6  # an ad that matters is looked at again after this long while the app runs
 GONE_RECHECK_HOURS = 24  # one already found gone is looked at once a day, in case it was a hiccup
+GONE_LOOKS_DAYS = 7  # …for this long, when it has no application (one with an application: for as long as it's unsent)
+LISTING_GRACE_DAYS = 30  # a job board's "listing ends" day passed this recently: is the ad still up after all?
 BEFORE_WRITING_HOURS = 1  # before an application is written, the ad must have been seen up this recently
 TOP_INBOX = 100  # every job in the inbox ranked POOR_BELOW or more is watched too, up to this many (was 30 until
 # 2026-11-28, when a job back from the repeat re-check ranked 70 with its ad gone, unchecked)
@@ -126,8 +128,12 @@ def page_state(url: str, title: str | None, company: str | None = None) -> tuple
     tells, the model reads the page as the browser showed it (browser.py)."""
     from . import access, browser
 
-    if not robots.allowed(url):
-        access.record(url, "robots", robots.check(url) or "")
+    try:
+        problem = robots.check(url)
+    except fetch.FetchError as e:  # the site or its rules can't be reached just now: one job's site being down
+        return "unknown", str(e)[:200]  # mustn't end the look at all the others; it's looked at again next time
+    if problem:
+        access.record(url, "robots", problem)
         return "unknown", f"{_host(url)} asks robots not to read it"
     plain, failed = None, ""
     try:
@@ -190,8 +196,8 @@ def _judge(url: str, final: str, html: str, title: str | None) -> tuple[str, str
 
 def _addresses(job: dict) -> list[str]:
     """The ad's own address first, then where else it was found."""
-    rows = db.q("SELECT id, url, link_locked FROM jobs WHERE (id = ? OR duplicate_of = ?) AND url LIKE 'http%' "
-                "ORDER BY id = ? DESC, id", (job["id"], job["id"], job["id"]))
+    rows = db.q(jobs.COPIES_OF + "SELECT id, url, link_locked FROM jobs WHERE (id = ?1 OR id IN (SELECT id FROM copies)) "
+                "AND url LIKE 'http%' ORDER BY id = ?1 DESC, id", (job["id"],))  # its copies, and theirs
     urls = [r["url"] for r in rows if not r["link_locked"]]
     return list(dict.fromkeys(urls))[:MAX_COPIES]
 
@@ -199,8 +205,8 @@ def _addresses(job: dict) -> list[str]:
 def _apply_pages(job: dict, seen: list[str]) -> list[str]:
     """Where the ad sends you to apply. A board's copy often expires while the employer's own page still takes
     applications (Jobindex itself says to click through and see), so these are looked at before calling an ad gone."""
-    rows = db.q("SELECT apply_url FROM jobs WHERE (id = ? OR duplicate_of = ?) AND apply_url LIKE 'http%' "
-                "ORDER BY id = ? DESC, id", (job["id"], job["id"], job["id"]))
+    rows = db.q(jobs.COPIES_OF + "SELECT apply_url FROM jobs WHERE (id = ?1 OR id IN (SELECT id FROM copies)) "
+                "AND apply_url LIKE 'http%' ORDER BY id = ?1 DESC, id", (job["id"],))
     urls = [r["apply_url"] for r in rows if r["apply_url"] not in seen]
     return list(dict.fromkeys(urls))[:MAX_COPIES]
 
@@ -225,11 +231,30 @@ def check_job(job_id: int) -> dict:
     else:
         state, note = "unknown", (found[0][2] if found else "no address the app may open")
     patch: dict = {"checked_at": db.now(), "check_note": note[:300]}
+    read_again = False
     if state == "open":
         patch["gone_at"] = None
+        # Up after the day the job board was to take its listing down: the board renewed it, so that day no longer
+        # says anything, and the job is open until its ad is found gone (2026-12-11: 18 "apply soon" jobs had left
+        # the inbox on such a day, one of them ranked 74 and seen up five days after it).
+        d = db.jload(job["details"], {}) or {}
+        if not job["deadline"] and (d.get("listing_ends") or "9999") < date.today().isoformat():
+            d.pop("listing_ends")
+            patch["details"] = db.jdump(d)
+        # Found gone when it was first read, and up now: it was never read, so it is read after all. Once: if the
+        # reading calls it gone again, it waits for you among the jobs the app couldn't read.
+        if (job["gone_at"] and job["parse_status"] == "error" and (job["parse_error"] or "").startswith("The ad is gone")
+                and job["status"] in ("new", "shortlisted") and not d.get("read_again")):
+            d["read_again"] = db.now()
+            patch.update(parse_status="pending", parse_error=None, details=db.jdump(d))
+            read_again = True
     elif state == "gone" and not job["open_said_at"]:
         patch["gone_at"] = job["gone_at"] or db.now()
     db.update("jobs", job_id, patch)
+    if read_again:
+        from . import tasks
+
+        tasks.enqueue("parse_job", {"job_id": job_id}, ref=f"job:{job_id}")
     if state == "gone" and not job["gone_at"] and not job["open_said_at"]:
         _tell(job, note)
     return {"state": state, "note": note}
@@ -291,7 +316,71 @@ def to_check() -> list[int]:
     # Jobs waiting for you to paste their ad: one whose ad is gone has nothing to paste and leaves that list
     # (2026-11-30: 12 of them were dead ads; unread, they have no score and never reached the top of the inbox).
     ids += [r["id"] for r in jobs.needing_text() if r.get("url") and not seen_recently(r, CHECK_HOURS)]
+    ids += [r["id"] for r in second_looks() if not seen_recently(r, GONE_RECHECK_HOURS)]
+    ids += old_undated()
     return list(dict.fromkeys(ids))
+
+
+OLD_UNDATED_DAYS = 28  # an ad with no date at all, found this long ago…
+OLD_UNDATED_EVERY = 14  # …is looked at this often (days)…
+OLD_UNDATED_PER_LOOK = 5  # …a few at each regular look, the longest unseen first
+
+
+def old_undated() -> list[int]:
+    """Jobs in the inbox whose ad gives no date at all, neither a deadline nor a listing date: nothing ever closes
+    them, and ranked below the watched part of the inbox they were never looked at again (2026-12-11: 282 of them,
+    some found in early November). A few at each look, so the dead ones leave the inbox by themselves."""
+    rows = db.q("SELECT j.id FROM jobs j WHERE j.status = 'new' AND j.duplicate_of IS NULL AND j.gone_at IS NULL "
+                "AND j.open_said_at IS NULL AND j.deadline IS NULL AND json_extract(j.details, '$.listing_ends') IS NULL "
+                "AND j.parse_status = 'parsed' AND j.url LIKE 'http%' AND j.link_locked = 0 AND j.created_at < ? "
+                "AND (j.checked_at IS NULL OR j.checked_at < ?) "
+                "AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.job_id = j.id) "
+                "ORDER BY j.checked_at IS NOT NULL, j.checked_at, j.id LIMIT ?",
+                (db.days_ago(OLD_UNDATED_DAYS), db.days_ago(OLD_UNDATED_EVERY), OLD_UNDATED_PER_LOOK))
+    return [r["id"] for r in rows]
+
+
+def second_looks(gone_days: float = GONE_LOOKS_DAYS) -> list[dict]:
+    """Jobs in your list that dropped out of sight and get one more look a day for a while, so a page's bad day or a
+    job board's bookkeeping doesn't hide a job for good. Both left the regular look the moment they dropped out
+    (it only takes open jobs), so nothing ever looked at them again (2026-12-11).
+    - Found gone in the last `gone_days` days, with its date still ahead (an error page on a site that was having a
+      bad day hid a job with two months to its deadline).
+    - No deadline of its own, and the day the job board was to take the listing down passed in the last
+      LISTING_GRACE_DAYS days: boards renew those listings (check_job takes the day away when the ad is up).
+    Only the ones you would miss: shortlisted, ranked where the inbox is watched, or never read though the listing
+    gave a deadline that is still ahead."""
+    from . import rank
+
+    today = date.today().isoformat()
+    mine = ("j.status IN ('new', 'shortlisted') AND j.duplicate_of IS NULL AND j.open_said_at IS NULL AND j.url LIKE 'http%' "
+            "AND j.link_locked = 0 AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.job_id = j.id)")
+    gone = db.q(f"SELECT j.* FROM jobs j WHERE {mine} AND j.gone_at >= ? "
+                "AND COALESCE(j.deadline, json_extract(j.details, '$.listing_ends'), '9999-12-31') >= ?",
+                (db.days_ago(gone_days), today))
+    lapsed = db.q(f"SELECT j.* FROM jobs j WHERE {mine} AND j.gone_at IS NULL AND j.deadline IS NULL "
+                  "AND json_extract(j.details, '$.listing_ends') < ? AND json_extract(j.details, '$.listing_ends') >= ?",
+                  (today, db.days_ago(LISTING_GRACE_DAYS)[:10]))
+    return [r for r in rank.annotate(gone + lapsed)
+            if r["status"] == "shortlisted" or (r["rank"]["score"] or 0) >= rank.POOR_BELOW
+            or (r["fit_score"] is None and (r["deadline"] or "") >= today)]
+
+
+SECOND_LOOK_BACK_DAYS = 30
+
+
+def second_look_once() -> int:
+    """Once, when this arrives: the jobs found gone in the month before there was a second look get theirs. Queued
+    like any ad check (no model), so it runs when you next have the app open."""
+    from . import tasks
+
+    if settings.get("state").get("second_look_done") or tasks.on_hold():  # on hold: at the next start instead
+        return 0
+    settings.update("state", {"second_look_done": db.now()})
+    ids = [r["id"] for r in second_looks(gone_days=SECOND_LOOK_BACK_DAYS)]
+    if ids:
+        tasks.enqueue("check_ads", {"job_ids": ids}, ref="ads")
+    return len(ids)
 
 
 def check_many(job_ids: list[int] | None = None) -> dict:

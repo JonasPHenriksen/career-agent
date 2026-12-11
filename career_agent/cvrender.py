@@ -9,8 +9,10 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import re
 import shutil
+import time
 from pathlib import Path
 
 from . import config, cvdata, settings
@@ -241,6 +243,10 @@ def render(data: dict, language: str | None = None) -> Path:
                        .encode("utf-8")).hexdigest()[:20]
     folder = config.DATA_DIR / "cache" / "cv" / key
     if (folder / "cv.pdf").exists() and (folder / "page-1.png").exists():
+        try:
+            os.utime(folder)  # used today: forget_old keeps it
+        except OSError:
+            pass
         return folder
     folder.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(TEMPLATE, folder / "main.typ")
@@ -254,6 +260,26 @@ def render(data: dict, language: str | None = None) -> Path:
     typst.compile(str(folder / "main.typ"), output=str(folder / "cv.pdf"), root=str(folder))
     typst.compile(str(folder / "main.typ"), output=str(folder / "page-{p}.png"), root=str(folder), format="png", ppi=130.0)
     return folder
+
+
+KEEP_DAYS = 30
+
+
+def forget_old(days: int = KEEP_DAYS) -> int:
+    """Remove typeset CVs nobody has looked at for `days` days; one that's wanted again is typeset again in a
+    second. Every change to a CV, and every look or colour change, leaves a folder of its own behind (2026-12-11:
+    335 of them, 221 MB, in four weeks, all of it in the server's backup)."""
+    root = config.DATA_DIR / "cache" / "cv"
+    cutoff = time.time() - days * 86400
+    n = 0
+    for folder in (root.iterdir() if root.is_dir() else ()):
+        try:
+            if folder.is_dir() and folder.stat().st_mtime < cutoff:
+                shutil.rmtree(folder)
+                n += 1
+        except OSError:
+            continue
+    return n
 
 
 def pdf(data: dict, language: str | None = None) -> bytes:

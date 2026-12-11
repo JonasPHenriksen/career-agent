@@ -209,7 +209,16 @@ def find_claude_binary(configured: str | None = None) -> str | None:
     import os
     import shutil
 
-    found = [configured] if configured else []
+    def yours(path: str) -> bool:
+        """The path set in Settings is run as it stands, so it must be a program only you (or the system) can have
+        put there: yours or root's, and not writable by anyone else."""
+        try:
+            st = os.stat(path)
+        except OSError:
+            return False
+        return st.st_uid in (0, os.getuid()) and not st.st_mode & 0o022
+
+    found = [configured] if configured and yours(configured) else []
     found += [shutil.which("claude"), os.path.expanduser("~/.local/bin/claude"),
               os.path.expanduser("~/.claude/local/claude"), "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
 
@@ -292,8 +301,14 @@ class ClaudeCodeProvider:
             low = msg.lower()
             if any(w in low for w in ("not logged in", "/login", "log in", "authenticat", "invalid api key", "oauth")):
                 raise LLMConfigError("Claude Code isn't logged in. Log in once in Terminal: Settings → AI models shows how.")
-            if any(w in low for w in ("usage limit", "rate limit", "overloaded", "limit reached", "try again", "529")):
-                raise LLMTransient(f"Claude Code: {msg[:200]}", retry_after=3600 if "usage limit" in low else None)
+            # Your plan's limit, as Claude Code has worded it over time: "Claude AI usage limit reached", and now
+            # "You've hit your session limit · resets 3pm", "You've reached your weekly limit". The queue waits an
+            # hour and tries again. 2026-12-11: only the old wording was known, so the new one failed every waiting
+            # task for good instead of holding them.
+            plan_limit = any(w in low for w in ("usage limit", "hit your", "reached your", "out of usage", "session limit",
+                                                 "weekly limit"))
+            if plan_limit or any(w in low for w in ("rate limit", "overloaded", "limit reached", "try again", "529")):
+                raise LLMTransient(f"Claude Code: {msg[:200]}", retry_after=3600 if plan_limit else None)
             raise LLMError(f"Claude Code: {msg[:300]}")
         text = d.get("result") or ""
         if schema is not None and d.get("structured_output") is not None:

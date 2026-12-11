@@ -35,7 +35,7 @@
       <div class="row" style="justify-content:space-between;align-items:flex-start;gap:1rem">
         <div class="grow" style="min-width:0">
           <a class="title" href="/companies/{{ e.id }}">{{ e.name }}</a>
-          <span class="meta">{{ e.town }} · {{ e.km }} km · {% if e.n_ads %}{{ e.n_ads }} ad{{ 's' if e.n_ads != 1 }} seen, the last {{ e.last_ad }}{% else %}no ads seen{% endif %}{% if e.website %} · <a href="{{ e.website if e.website.startswith('http') else 'https://' ~ e.website }}" target="_blank" rel="noopener noreferrer">website ↗</a>{% endif %}</span>
+          <span class="meta">{{ e.town }} · {{ e.km }} km · {% if e.n_ads %}{{ e.n_ads }} ad{{ 's' if e.n_ads != 1 }} seen, the last {{ e.last_ad }}{% else %}no ads seen{% endif %}{% if e.website %} · <a href="{{ e.website|href }}" target="_blank" rel="noopener noreferrer">website ↗</a>{% endif %}</span>
           {% if e.reasons %}<ul class="small" style="margin:.3rem 0 0;padding-left:1.1rem">{% for r in e.reasons %}<li>{{ r }}</li>{% endfor %}</ul>
           {% else %}<p class="small muted" style="margin:.3rem 0 0">No strong signs: none of its ads fitted you, and none were tech roles.</p>{% endif %}
           {% if e.contact %}<p class="small muted" style="margin:.2rem 0 0">Contact from its ads: {{ e.contact }}</p>{% endif %}

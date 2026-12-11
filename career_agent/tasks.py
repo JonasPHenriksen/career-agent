@@ -49,6 +49,7 @@ TASK_LABELS = {
     "audit_jobs": "Checking how job ads were read (weekly)",
     "proof_checks": "Checking what screening and the repeat check set aside (weekly)",
     "recheck_repeats": "Looking again at jobs set aside as repeats",
+    "sweep_copies": "Setting aside copies of a job you shortlisted",
     "employer_fit": "Judging how well you could fit an employer",
 }
 
@@ -146,6 +147,7 @@ def _handlers() -> dict:
         "proof_checks": lambda p: health.proof(),
         "employer_fit": lambda p: openapps.fit(p["company_id"]),
         "recheck_repeats": lambda p: {str(i): jobs.recheck_repeat(i) for i in p.get("job_ids") or []},
+        "sweep_copies": lambda p: jobs.sweep_copies(p["job_id"]),
     }
 
 
@@ -198,7 +200,10 @@ RETRY_MINUTES = (2, 10, 30)  # a passing model problem is tried again after thes
 # Failures that pass by themselves. Also used at start to find work an earlier session couldn't finish.
 _TRANSIENT = re.compile(r"isn't running|disconnected|timed out|timeout|took too long to answer|couldn't load the page|"
                         r"connection (refused|reset|error|aborted)|couldn't (reach|connect)|temporarily|overloaded|"
-                        r"rate.?limit|usage limit|slow down|\b(429|502|503|504|529)\b", re.I)
+                        r"rate.?limit|usage limit|slow down|\b(429|502|503|504|529)\b|"
+                        # your plan's limits as Claude Code words them now ("You've hit your session limit · resets 3pm")
+                        r"you've (hit|reached) your|out of usage credits|"
+                        r"couldn't be read just now", re.I)
 
 
 def is_passing(message: str | None) -> bool:
@@ -231,8 +236,12 @@ TASK_STEPS = {
     "analyze_document": ("read_document",), "consolidate_facts": ("read_document",), "classify_response": ("reply",),
     "place_answers": ("read_document",), "read_voice": ("voice",), "size_companies": ("screen",),
     "audit_jobs": ("audit",), "proof_checks": ("screen", "read_ad", "score"), "recheck_repeats": ("read_ad", "screen"), "employer_fit": ("score",),
+    "sweep_copies": ("read_ad",),
 }
 FETCH_TASKS = {"poll_source", "parse_job", "collect_jobs", "check_ads"}
+# Work that only starts because you pressed something on an application, and that you then wait for.
+YOURS_FIRST = ("draft_application", "revise_application", "check_application", "read_voice", "interview_prep",
+               "followup", "classify_response", "place_answers", "employer_fit")
 NEED_LABELS = {"ollama": "Ollama (the local models)", "network": "an internet connection",
                "claude_code": "Claude (your plan's usage limit)"}
 
@@ -400,8 +409,26 @@ def recover() -> None:
     a new session tries everything right away."""
     db.ex("UPDATE tasks SET status = 'queued', started_at = NULL WHERE status = 'running'")
     db.ex("UPDATE tasks SET run_after = NULL WHERE status = 'queued'")
+    _forget_interrupted_calls()
     db.ex("UPDATE applications SET status = 'draft' WHERE status = 'drafting' AND letter IS NOT NULL "
           "AND id NOT IN (SELECT CAST(substr(ref, 5) AS INTEGER) FROM tasks WHERE ref LIKE 'app:%' AND status = 'queued')")
+
+
+def _forget_interrupted_calls() -> None:
+    """A model call cut short by a restart leaves its temporary folder behind, with the prompt in it (your facts,
+    the ad). A call is stopped after 20 minutes at most, so a folder of this user's older than half an hour is a
+    leftover, whatever else is running on this computer."""
+    import glob
+    import shutil
+    import tempfile
+
+    for folder in glob.glob(os.path.join(tempfile.gettempdir(), "career-agent-claude-*")):
+        try:
+            st = os.stat(folder)
+            if st.st_uid == os.getuid() and time.time() - st.st_mtime > 1800:
+                shutil.rmtree(folder, ignore_errors=True)
+        except OSError:
+            continue
 
 
 def _last_task(kind: str, ref: str) -> dict | None:
@@ -544,8 +571,11 @@ async def worker_loop(stop: asyncio.Event) -> None:
     while not stop.is_set():
         try:
             slots = 0 if waits_for_you() else concurrency() - len(running)
+            # What you asked for and are waiting on (a draft, a revision, a reply to read) goes before the bulk work
+            # of reading and scoring ads, however much of that was queued first; within each, oldest first.
             rows = db.q("SELECT * FROM tasks WHERE status = 'queued' AND (run_after IS NULL OR run_after <= ?) "
-                        "ORDER BY id LIMIT 200", (db.now(),)) if slots > 0 else []
+                        f"ORDER BY kind NOT IN ({','.join('?' * len(YOURS_FIRST))}), id LIMIT 200",
+                        (db.now(), *YOURS_FIRST)) if slots > 0 else []
             if rows:
                 memo: dict[tuple, set[str]] = {}
                 need = {}
@@ -584,6 +614,15 @@ def _in_history(context: str, fn, *args):
         return fn(*args)
 
 
+def _daily_tidy() -> None:
+    from . import cvrender
+
+    history.prune()
+    cvrender.forget_old()
+    with history.op("Picking up unfinished work"):
+        catch_up()
+
+
 async def scheduler_loop(stop: asyncio.Event) -> None:
     """Checks sources when due, checks that the ads you care about are still up, marks ghosted applications, sends a
     morning digest, keeps a daily copy of the database, and keeps the list of Claude models your plan offers up to date."""
@@ -597,7 +636,12 @@ async def scheduler_loop(stop: asyncio.Event) -> None:
             # A consistent copy of the database once a day, also while nobody uses the app: the server's own
             # backups copy the data folder, and a copy of the live database taken mid-write may not open.
             try:
-                await asyncio.to_thread(history.daily_copy)
+                if await asyncio.to_thread(history.daily_copy):
+                    # Once a day, with the copy: what the app otherwise only did when it started. On a server it
+                    # runs for weeks, so History's old automatic entries were never forgotten and work that had
+                    # used up its tries stayed failed until the next restart (2026-12-11). Neither uses a model or
+                    # the web: one tidies, the other only queues.
+                    await asyncio.to_thread(_daily_tidy)
             except Exception:  # noqa: BLE001 - a full disk mustn't stop the rest of the schedule
                 log.exception("daily copy of the database failed")
             state = settings.get("state")

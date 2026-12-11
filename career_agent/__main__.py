@@ -27,6 +27,7 @@ def main() -> None:
     import uvicorn
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("fontTools").setLevel(logging.WARNING)  # a line per font table for every PDF: a fifth of the log
     url = f"http://{'127.0.0.1' if host in ('0.0.0.0', '::') else host}:{port}"
     print(f"\n  Career Agent is running at {url}\n  Your data: {config.DATA_DIR}\n  Press Ctrl+C to stop.\n")
     if not args.no_browser:

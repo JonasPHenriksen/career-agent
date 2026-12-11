@@ -36,6 +36,12 @@ def _host_names(value: str) -> frozenset[str]:
 # listens on 127.0.0.1 only; these just let the proxied requests (and their form posts) through the host check.
 EXTRA_HOSTS = _host_names(os.environ.get("CAREER_AGENT_HOSTS", ""))
 
+# On a server, a secret only the proxy with the login knows (it adds it to every request as X-Career-Agent-Proxy).
+# With it set, the app answers nothing that comes without it: the port has no login of its own, and without this
+# any other program or container on the server could read and change everything by asking 127.0.0.1:8765 directly.
+# Empty (a computer of your own, no proxy): no such check.
+PROXY_SECRET = os.environ.get("CAREER_AGENT_PROXY_SECRET", "").strip()
+
 DATA_DIR: Path
 DB_PATH: Path
 FILES_DIR: Path

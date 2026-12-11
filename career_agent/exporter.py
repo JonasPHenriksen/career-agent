@@ -206,6 +206,30 @@ _LATIN1 = str.maketrans({"“": '"', "”": '"', "„": '"', "‘": "'", "’": 
                          "•": "-", "→": "->", " ": " ", "‐": "-", "‑": "-"})
 
 
+_BOLD = re.compile(r"\*\*(?=\S)([^*\n]+?)(?<=\S)\*\*")
+_ITALIC = re.compile(r"(?<![\w*\\])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\w*])")
+_FPDF_MARKERS = re.compile(r"\*\*|__|~~")
+
+
+def _emphasis(text: str) -> str:
+    """The text for fpdf's Markdown: **bold** and *italic* the way a model writes them (the stars hugging the
+    words), and nothing else. Anything fpdf would otherwise take for a marker is the text's own and stays as typed:
+    the stars in "5 * 3 = 15 and 2 * 4 = 8" (they used to vanish and set what was between them in italics),
+    "__init__", "~~". ("--" becomes a dash in _PDF.t.)"""
+    held: list[str] = []
+
+    def hold(marker: str):
+        def keep(m: re.Match) -> str:
+            held.append(marker + _FPDF_MARKERS.sub(lambda x: "\\" + x.group(0), m.group(1)) + marker)
+            return f"\x00{len(held) - 1}\x00"
+        return keep
+
+    s = _BOLD.sub(hold("**"), text or "")
+    s = _ITALIC.sub(hold("__"), s)  # fpdf's italics marker
+    s = _FPDF_MARKERS.sub(lambda m: "\\" + m.group(0), s)
+    return re.sub(r"\x00(\d+)\x00", lambda m: held[int(m.group(1))], s)
+
+
 def _hex(color: str) -> tuple[int, int, int]:
     c = (color or "#1f4e79").lstrip("#")
     try:
@@ -247,9 +271,9 @@ class _PDF:
     def para(self, text: str, size: float = 10.5, lh: float = 5.4, style: str = "",
              color: tuple[int, int, int] = (25, 25, 25), after: float = 0, indent: float = 0) -> None:
         self.font(style, size, color)
-        md = re.sub(r"(?<!\*)\*(?!\*)([^*]+?)\*(?!\*)", r"__\1__", text)  # *italic* → fpdf's __italic__
         self.pdf.set_x(self.pdf.l_margin + indent)
-        self.pdf.multi_cell(self.pdf.epw - indent, lh, self.t(md), markdown=True, align="L", new_x="LMARGIN", new_y="NEXT")
+        self.pdf.multi_cell(self.pdf.epw - indent, lh, self.t(_emphasis(text)), markdown=True, align="L",
+                            new_x="LMARGIN", new_y="NEXT")
         if after:
             self.pdf.ln(after)
 

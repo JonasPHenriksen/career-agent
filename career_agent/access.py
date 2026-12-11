@@ -104,7 +104,10 @@ def _still_closed(row: dict) -> bool:
 
     url = row["sample_url"] or f"https://{row['host']}/"
     if row["reason"] == "robots":
-        return bool(robots.check(url))
+        try:
+            return bool(robots.check(url))
+        except fetch.FetchError:  # its rules can't be read just now: still closed, and the rest of the look goes on
+            return True
     if row["reason"] == "hidden":
         shown = browser.render(url)
         return not shown or len(fetch.html_to_text(shown[1])[1]) < 1500

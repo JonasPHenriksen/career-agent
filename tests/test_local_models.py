@@ -46,7 +46,7 @@ def test_settings_lists_installed_models_while_ollama_is_stopped(fake, tmp_path,
     (tmp_path / "manifests" / "registry.ollama.ai" / "library" / "gemma4" / "31b-mlx").unlink()
     llm._choices_cache["at"] = 0.0
     assert llm.status()["ollama_chat_models"] == []
-    assert all(group != "On this Mac (Ollama)" for group, _ in llm.model_choices())
+    assert all(group != "On this computer (Ollama)" for group, _ in llm.model_choices())
 
 
 def test_there_is_no_claude_api_any_more(fake):

@@ -1,6 +1,6 @@
 # Career Agent
 
-A personal job-search agent that runs on your Mac. It learns what you've actually done and how you
+A personal job-search agent that runs on your own computer or home server. It learns what you've actually done and how you
 write from your own documents, finds and ranks jobs, drafts applications and tailored CVs in your
 voice, fact-checks every claim against your real experience, and tracks how each employer treats you.
 
@@ -29,9 +29,10 @@ the moment you open the app. The morning summary still goes out, since it uses n
 
 The **Today** page walks you through setup:
 
-1. **AI model.** Your Mac already has Ollama with Gemma 4 26B, so it works out of the box, fully
-   offline. For the best letters, use Claude through your Claude subscription (see below).
-2. **About you.** Name and contact details (printed on your documents, never sent to the AI),
+1. **AI model.** Claude through your Claude subscription (see below): Opus for writing, Sonnet for the rest. That
+   is how the app is run and what it is tested on. A local model through Ollama still works where one is installed
+   ([Running fully local](#running-fully-local-no-cloud)).
+2. **About you.** Name and contact details (printed on your documents; see [what a model sees](#what-a-model-sees)),
    target roles, locations, deal-breakers, things to always or never mention.
 3. **Import your documents.** Drop files (PDF, Word, PowerPoint…), or import a whole folder (`~/Documents/Job applications`).
    CVs, every application you've written, reference letters, reports, and emails you sent (Apple
@@ -45,7 +46,7 @@ The **Today** page walks you through setup:
 
 The top of **Today** lists what only you can do, numbered in order ("Do this first"). Tick an item off with
 **✓ Done**, move it up or down, or add your own. An item with a date waits under **Coming up** and moves into the
-list on that day, with a macOS notification. Some items show live progress, e.g. how many facts you've ticked.
+list on that day, with a notification. Some items show live progress, e.g. how many facts you've ticked.
 The count next to *Today* in the menu is how many are waiting on you.
 
 ## What happens automatically
@@ -53,12 +54,13 @@ The count next to *Today* in the menu is how many are waiting on you.
 ```
 job sources ──► quick screening ──► read the ad ──► fit score (0-100, with matches, gaps, best angle)
                                                         │
-                       best-ranked (until 5 drafts wait) ▼
+        you press Write (or, with automatic drafting on, ▼
+        the best-ranked until 5 drafts wait)
                         letter + tailored CV in your voice ──► fact check + voice check
                                                         │
                                    you review, edit, ask for changes ("make it shorter")
                                                         │
-                    PDF / Word, open the application page or a Mail draft ──► you send it
+                PDF / Word, the application page, the email's fields to copy ──► you send it
                                                         │
              tracking: follow-up reminders, paste replies to log them, "no response" after 30 days
                                                         │
@@ -128,7 +130,7 @@ The CV for a job is your own CV with small changes, not a new one. Under Profile
 * **Small changes per job.** The most relevant points and skills first, a point left out, the headline and profile
   turned towards the job, translated if the ad is in another language. Employers, titles, dates and numbers never
   change, and every change is listed in the draft's notes.
-* **Typeset in the app.** The CV is laid out on this Mac in two columns with a coloured sidebar. Colour, font, text
+* **Typeset in the app.** The CV is laid out by the app itself in two columns with a coloured sidebar. Colour, font, text
   size, sidebar width and the order of the sections are settings on the same page. The application page shows the
   pages, and gives you the PDF and a JSON Resume file that tools like rxresu.me can import.
 * **The page is filled.** The lines and the gaps between sections open up as far as they can without adding a page,
@@ -140,24 +142,27 @@ The CV for a job is your own CV with small changes, not a new one. Under Profile
 * **Your contact details stay here.** Name, email, phone and links come from About you when the CV is typeset; they
   are taken out of a CV's text before a model reads it.
 
-The font is IBM Plex Serif if it's installed on this Mac (free from fonts.google.com), otherwise Charter.
+The font is IBM Plex Serif if it's installed where the app runs (free from fonts.google.com), otherwise Charter
+(on a Linux server Charis, drawn to the same measurements).
 
 ## Retrieval: the right facts for each job
 
-Every document is split into passages and indexed on this Mac, by keywords and by meaning (a local
-multilingual embedding model, `bge-m3` in Ollama, so Danish and English match). That's used to:
+Every document is split into passages and indexed where the app runs: by keywords, and where Ollama is installed
+also by meaning (a local multilingual embedding model, `bge-m3`, so Danish and English match). That's used to:
 
 * **Pick the facts that matter for each job.** When your whole career database doesn't fit the model's
   budget (mostly with local models), every role, degree, certification and language is always kept, and
   the projects, skills and things you say about yourself most relevant to the ad fill the rest.
 * **Choose example letters** that worked and are closest to the job.
 * **Double-check the fact check.** Before a claim is called unsupported, your original documents are
-  searched. If a passage backs it, you see where, and can add it to your career database in one click.
+  searched: references, reports, certificates and other papers, never your own earlier applications and CVs
+  (what you once wrote about yourself isn't evidence for writing it again). If a passage backs it, you see
+  where, and can add it to your career database in one click.
 * **Read long documents in parts**, so nothing past page 10 is skipped.
 * **Search your documents yourself:** Profile → Documents → *Search your documents*.
 
-Without the embedding model it falls back to keyword search. Settings → Search & fact check has a
-download button (about 1 GB), or run `ollama pull bge-m3`.
+Without the embedding model (a server without Ollama, as the app is run now) it uses keyword search alone. Where
+Ollama runs, Settings → Search & fact check has a download button (about 1 GB), or run `ollama pull bge-m3`.
 
 ## The agent folder: summaries for local models
 
@@ -198,7 +203,10 @@ To write or refresh an agent folder from your own files with AI subagents, and c
 
 ## Running fully local (no cloud)
 
-It already can. With Ollama running, Settings → AI models → pick your local model for both
+*Kept for reference: since November 2026 the app is run with Claude only, on a server without Ollama, and local
+models are no longer what it is tuned or tested on. The numbers below are from a MacBook Pro.*
+
+It can. With Ollama running, Settings → AI models → pick your local model for both
 **Writing** and **Analysis**, then tick **Local only**: cloud models are blocked and nothing leaves
 the Mac (except fetching public job ads).
 
@@ -229,8 +237,8 @@ Tips:
 
 * **Interrupted? Nothing is lost.** Tasks that were running when the app stopped go back in the queue and run
   again on the next start, and results are only saved when a task finishes.
-* **It waits for what it needs.** If Ollama isn't running, the app starts it; if this Mac is offline, or your
-  Claude plan's usage limit is reached, the tasks that need it wait and carry on when it's back, without failing.
+* **It waits for what it needs.** If the computer is offline, or your Claude plan's usage limit is reached (or, with
+  a local model, Ollama isn't running: the app starts it), the tasks that need it wait and carry on when it's back, without failing.
   Tasks → *waiting* shows what for. A passing hiccup (a server restarting, a site not answering) is tried again
   after 2, 10 and 30 minutes before it's reported as failed.
 * **Each start catches up.** Work an earlier session couldn't finish for one of those reasons is queued again,
@@ -260,8 +268,9 @@ plugins, connectors or saved sessions, in an empty folder, so it can only answer
 cloud model, and ID and bank numbers are removed first.
 
 Each person uses their own Claude account in the official, unmodified Claude Code, for their own job search. Signing
-in happens in Claude Code itself (`/login`, or `claude setup-token`); a token you give the app is kept only in this
-Mac's Keychain and handed to Claude Code on this Mac. The app is not meant to be run as a service for other people.
+in happens in Claude Code itself (`/login`, or `claude setup-token`); a token you give the app is kept only in the
+Keychain on a Mac (in `secrets.json` in the data folder elsewhere) and handed to Claude Code on the same computer.
+The app is not meant to be run as a service for other people.
 Anthropic's [legal and compliance notes](https://code.claude.com/docs/en/legal-and-compliance) say what is allowed.
 
 The choices name exact versions, so you always know which model did the work: the newest of each kind (Claude
@@ -273,7 +282,7 @@ is on hold), and Settings → *Check again* runs it now. You get a notification 
 you use is no longer on your plan; nothing switches on its own.
 
 **Which model for which step?** [reports/model-findings-2026-11.md](reports/model-findings-2026-11.md) has the short
-version from real job ads: Claude Opus at high effort for writing, the local model for the rest, and why.
+version from real job ads: Claude Opus at high effort for writing, Claude Sonnet for the rest, and why.
 
 **How much better is it?** [reports/claude-vs-local.md](reports/claude-vs-local.md) has a side-by-side
 on two real Jobindex ads with identical prompts. A blind reviewer would have sent Claude's version in all
@@ -283,8 +292,14 @@ honestly. The local *fact check* also missed most of those problems, so if you w
 closely, or let Claude do at least the fact check (Settings → Search & fact check → "Writing model" with
 Claude as the Writing model).
 
-Before anything goes to a cloud model, ID numbers (CPR, etc.), bank and card numbers are removed.
-Your contact details are never sent: they're added to the PDFs locally.
+### What a model sees
+
+Before anything goes to a cloud model, ID numbers (CPR, etc.), bank and card numbers are removed. Your contact
+details are added to the letter and CV where the app runs, not by a model: the app puts no email address, phone
+number or home address into a prompt, and takes them out of your base CV before a model reads it. Your name is in
+the prompts (a letter is signed). A document you import, or a reply from an employer you paste in, is read as it
+is, less those numbers: contact details written in it are seen by the model that reads it. Your photo never goes
+to a model.
 
 ## Running it
 
@@ -306,6 +321,11 @@ Run it as a service with `uv run --frozen python -m career_agent --no-browser` a
   app checks the bookmark's own key.
 * `CAREER_AGENT_NOTIFY_CMD`: a command that sends a notification, since there's no Notification Center. It gets
   the title and the message as two more arguments, e.g. `/usr/local/bin/ntfy-notify -t briefcase`.
+* `CAREER_AGENT_PROXY_SECRET`: a long random string that the proxy adds to every request it passes on, as the
+  header `X-Career-Agent-Proxy` (in Caddy: `header_up X-Career-Agent-Proxy {env.CAREER_AGENT_PROXY_SECRET}`). With
+  it set, the app answers only requests that carry it, so nothing else on the server can go round the login by
+  asking `127.0.0.1:8765` itself. `/api/queue` and `/health` stay open for health checks. Keep it out of git, in
+  a file only you can read that both the proxy and the app's service take their environment from.
 
 It runs all day there, but with **Work only while the app is open** (the default) it uses a model and visits job
 sites only while you have it open. The data folder belongs in the server's own backups; the app keeps a consistent
@@ -322,19 +342,23 @@ installed and logged in for the server's user.
 Everything lives in `./data` (or `--data /some/folder`): the SQLite database, uploaded files and
 exported PDFs. Settings → Your data → *Download a backup* gives you a zip. The app only listens on
 `127.0.0.1`, refuses requests addressed to other hosts (on a server: other than the names in
-`CAREER_AGENT_HOSTS`), and blocks cross-site form posts, so websites you visit can't talk to it.
+`CAREER_AGENT_HOSTS`), and blocks cross-site form posts, so websites you visit can't talk to it. Its pages run no
+script but the app's own. It reads only the public internet: an address on the computer it runs on, the home
+network or a tailnet is refused, in the plain fetch and in its browser, wherever a feed, an ad or a redirect points
+(a name is judged by the address it stands for when the app asks).
 
 ### Backup
 
 Settings → Your data → **Download a backup** gives you one zip with all your personal data, on whatever device you
-have the app open: the database (your profile, jobs, applications and settings), your files, exported PDFs and your
-notes. Passwords and API keys are never in it.
+have the app open: the database (your profile, jobs, applications and settings), your files, exported PDFs, your
+notes and the agent folder. Passwords and API keys are never in it.
 
 On a server, the data folder is also in the server's own backups, and the app keeps a consistent copy of the
 database in it every day (see Undo anything below).
 
 **Restoring.** Each zip has a `README.txt`: stop the app, move `career.db`, `career.db-wal` and `career.db-shm` aside
-in the data folder, put the backup's `career.db` there, copy `files/`, `exports/` and `notes/` back, and start again.
+in the data folder, put the backup's `career.db` there, copy `files/`, `exports/`, `notes/` and `Agents/` back, and
+start again.
 
 ### Undo anything
 
@@ -369,13 +393,13 @@ agent folder again, doesn't bring those back as facts of their own.
 
 | Problem | Fix |
 |---|---|
-| “Ollama isn't running” | Open the Ollama app, or run `ollama serve`. |
-| “model isn't installed” | `ollama pull <model>` in Terminal, then pick it in Settings. |
 | A job site blocks fetching | Paste the ad text on the job's page (“Paste the ad text and I'll work from that”). |
-| “macOS didn't allow reading that folder” | Use the upload box, or give your Terminal app Full Disk Access. |
-| Mail draft fails | Allow automation of Mail in System Settings → Privacy & Security → Automation. |
+| Claude work waits or fails | Tasks → *waiting* says why: your plan's limit (it tries again by itself) or Claude Code not logged in (run `claude` as the app's user and `/login`). |
+| “The app wasn't allowed to read that folder” | Use the upload box, or let the app's user read the folder (on a Mac: give your Terminal app Full Disk Access). |
 | Scanned PDFs | They have no text layer. Export or OCR them first (Preview can't; most scanner apps can). |
-| `.pages` files | In Pages: File → Export To → PDF or Word, then import that. |
+| `.pages`, `.doc`, `.rtf` files | Save as PDF or Word first, then import that (only a Mac reads them directly). |
+| “Ollama isn't running” (local models only) | Open the Ollama app, or run `ollama serve`. |
+| “model isn't installed” (local models only) | `ollama pull <model>` in Terminal, then pick it in Settings. |
 
 ## For developers
 
@@ -393,6 +417,16 @@ uv run python -m career_agent --port 8765 --data ./data --no-browser
 | `career_agent/knowledge.py` | The agent folder: summaries and style guides in prompts, importing its facts |
 | `career_agent/voice.py` | Style guide, writing statistics, the voice check |
 | `career_agent/jobs.py`, `sources.py`, `fetch.py` | Adding, reading, screening and scoring jobs |
+| `career_agent/browser.py`, `robots.py`, `access.py` | Pages opened in a headless browser, robots rules, and the sites the app can't read |
+| `career_agent/collect.py`, `collect_bookmark.js` | Jobs collected from a search you have open (the bookmark) |
+| `career_agent/adcheck.py` | Whether an ad is still up, and the second look at jobs that dropped out of sight |
+| `career_agent/places.py`, `rank.py`, `jobkinds.py` | Distance from home, the rank (see `docs/reliability-and-ranking.md`), kinds of job you've switched off |
+| `career_agent/health.py` | Data checks: the rule checks, the weekly ad-reading check and proof |
+| `career_agent/openapps.py`, `brand.py` | Open applications to employers near you; an employer's colour for its CV |
+| `career_agent/suggestions.py`, `review.py`, `compare.py` | Pending changes to the career database, the review screen, what a revision changed |
+| `career_agent/emails.py`, `attachments.py` | The emails' fields to copy; diplomas and references to send along |
+| `career_agent/privacy.py`, `keychain.py` | Numbers removed before a cloud model reads a text; where a token is kept |
+| `career_agent/db.py`, `settings.py`, `config.py`, `notify.py` | Storage and migrations, settings, paths, notifications |
 | `career_agent/writer.py` | Letters, CVs, revisions, fact check, interview prep, follow-ups |
 | `career_agent/cvdata.py`, `cvrender.py`, `cv_templates/` | The CV as data: base CVs, tailoring, JSON Resume; typesetting with Typst |
 | `career_agent/exporter.py` | PDF/Word rendering |

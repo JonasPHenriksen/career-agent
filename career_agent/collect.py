@@ -152,6 +152,8 @@ def extract(html: str, page_url: str) -> list[dict] | None:
     seen, out = set(), []
     for it in site[1](BeautifulSoup(html, "html.parser"), page_url):
         key = fetch.canonical_url(it["url"])
+        if not key.startswith(("http://", "https://")):
+            continue  # a card that links to something other than a web page (javascript:, mailto:)
         if key not in seen:
             seen.add(key)
             out.append(it)
@@ -173,8 +175,13 @@ def _unwrapped(url: str) -> list[str]:
 
 
 def readable_link(url: str) -> str | None:
-    """The address to read this ad from without breaking the site's rules, or None if there isn't one."""
-    if robots.allowed(url):
+    """The address to read this ad from without breaking the site's rules, or None if there isn't one. A site whose
+    rules can't be read just now (it's down, or its robots.txt fails) is not one that says no: the link stays, and
+    reading the ad asks for the rules again and waits if it must. Calling it closed would lock the job for good."""
+    try:
+        if robots.check(url) is None:
+            return url
+    except fetch.FetchError:
         return url
     for inner in _unwrapped(url):
         if robots.allowed(inner):

@@ -110,7 +110,7 @@ _TOWNS: list[tuple[str, str, float, float, tuple[int, ...], tuple[str, ...]]] = 
     ("Aalborg", "J", 57.048, 9.919, (9000, 9200, 9210, 9220), ("ålborg",)),
     ("Nørresundby", "J", 57.060, 9.920, (9400,), ()),
     ("Hobro", "J", 56.643, 9.790, (9500,), ()),
-    ("Støvring", "J", 56.887, 9.829, (9530,), ()),
+    ("Støvring", "J", 56.887, 9.829, (9530,), ("stovring",)),
     ("Aars", "J", 56.803, 9.518, (9600,), ("års",)),
     ("Brønderslev", "J", 57.270, 9.940, (9700,), ()),
     ("Hjørring", "J", 57.464, 9.982, (9800,), ()),
@@ -209,11 +209,33 @@ _TOWNS: list[tuple[str, str, float, float, tuple[int, ...], tuple[str, ...]]] = 
     ("Holte", "Z", 55.813, 12.469, (2840,), ()),  # Brdr. Jørgensen Instruments, Rudersdal (not the hamlet by Haderslev)
     # Found by Data checks on 2026-12-11 (coordinates from OpenStreetMap)
     ("Præstø", "Z", 55.118, 12.054, (4720,), ("praestoe",)),  # Insatech, south Zealand
+    # Named in two or more ads each and not in the list (the review of 2026-12-11). Coordinates from memory, good to
+    # a kilometre or two: Erritsø and Bredsten are well inside 50 km of Horsens, every other one far beyond it.
+    ("Erritsø", "J", 55.545, 9.710, (), ()),  # the south-west of Fredericia
+    ("Bredsten", "J", 55.706, 9.377, (7182,), ()),  # west of Vejle
+    ("Holsted", "J", 55.511, 8.918, (6670,), ()),
+    ("Rødekro", "J", 55.070, 9.336, (6230,), ()),
+    ("Padborg", "J", 54.826, 9.358, (6330,), ()),
+    ("Roslev", "J", 56.700, 8.982, (7870,), ()),
+    ("Munkebo", "F", 55.456, 10.553, (5330,), ()),
+    ("Langeskov", "F", 55.358, 10.585, (5550,), ()),
+    ("Kvistgård", "Z", 55.996, 12.500, (3490,), ()),
+    ("Rønnede", "Z", 55.257, 12.022, (4683,), ()),
+    ("Haslev", "Z", 55.323, 11.964, (4690,), ()),
+    ("Smørum", "Z", 55.742, 12.302, (2765,), ()),
+    ("Kokkedal", "Z", 55.903, 12.500, (2980,), ()),
+    ("Virum", "Z", 55.795, 12.473, (2830,), ()),
+    ("Lille Skensved", "Z", 55.513, 12.147, (4623,), ("ll. skensved", "ll skensved")),
+    # Not the Viby in Aarhus and not Holme in Aarhus: each would have been measured as 40 km from Horsens
+    ("Viby Sjælland", "Z", 55.548, 12.024, (4130,), ("viby sj", "viby sj.")),
+    ("Holme-Olstrup", "Z", 55.264, 11.859, (4684,), ("holme olstrup",)),
 ]
 
 # Names that belong to more than one town: measured only when a postal code says which (2026-11-28: "Paarup" was
 # taken for the one at Odense, 80 km, and set a job in Pårup by Engesvang, 7442, aside as too far).
 _AMBIGUOUS = {"paarup", "pårup"}
+# Names where a postal code beside them decides: "Viby" is Viby J unless the code says otherwise ("4130 Viby").
+_CODE_DECIDES = {"viby"}
 
 # Whole regions an ad names instead of a place: the job could be anywhere in them, so they stay unmeasured on
 # purpose (rank.py counts them as unknown) and aren't a town missing from the list (health.py).
@@ -335,9 +357,11 @@ def km_between(a: int, b: int) -> float:
 
 def _town(part: str) -> int | None:
     m = _NAME_RX.search(part)
+    code = re.search(r"\b([1-9]\d{3})\b", part)
+    if m and m.group(1) in _CODE_DECIDES and code and int(code.group(1)) in _BY_CODE:
+        return _BY_CODE[int(code.group(1))]
     if m and m.group(1) not in _AMBIGUOUS:
         return _BY_NAME[m.group(1)]
-    code = re.search(r"\b([1-9]\d{3})\b", part)
     if code:
         n = int(code.group(1))
         if n in _BY_CODE:

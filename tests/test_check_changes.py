@@ -55,7 +55,32 @@ def test_only_new_and_changed_sentences_go_to_the_model(fake):
     assert not _marked(sent) and "(cv)" in sent, "everything, as the first time"
 
 
+def _reference(text: str) -> int:
+    """A reference from an employer among your documents: a paper about your work that isn't your own letter or CV."""
+    from career_agent import ingest, retrieval
+
+    doc_id, _ = ingest.import_bytes("udtalelse.txt", text.encode())
+    db.update("documents", doc_id, {"kind": "reference", "authored": 0, "status": "analyzed"})
+    retrieval.index_document(doc_id)
+    return doc_id
+
+
+def test_your_own_letters_and_cvs_back_nothing_but_a_reference_does(fake):
+    """The CV says "Ledte et team på 8 udviklere"; the career database doesn't. Until 2026-12-11 the second look
+    found the sentence in the CV and called it backed, so it never came to you as a question."""
+    a = _draft()
+    eight = next(c for c in _claims(a["id"])["claims"] if c["text"] == "Ledte et team på 8 udviklere.")
+    assert eight["status"] == "unsupported" and not eight.get("source"), "the CV it stands in is no evidence for it"
+    assert not any(c.get("source") for c in _claims(a["id"])["claims"])
+
+    doc = _reference("Udtalelse fra Danske Bank.\n\nSara har været product owner hos os. Ledte et team på 8 udviklere.")
+    writer.run_checks(a["id"], full=True)
+    eight = next(c for c in _claims(a["id"])["claims"] if c["text"] == "Ledte et team på 8 udviklere.")
+    assert eight["status"] == "supported" and eight["source"]["document_id"] == doc, "a reference is"
+
+
 def test_a_verdict_is_made_again_when_the_facts_it_rests_on_change(fake):
+    _reference("Udtalelse fra Danske Bank.\n\nSara har været product owner hos os. Ledte et team på 8 udviklere.")
     a = _draft()
     db.insert("facts", {"category": "experience", "title": "Team lead", "organization": "Danske Bank",
                         "detail": "Led 12 developers.", "verified": 1, "created_at": db.now()})

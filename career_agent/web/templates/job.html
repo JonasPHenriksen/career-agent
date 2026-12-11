@@ -19,7 +19,7 @@
     {% elif job.parse_status == 'parsed' %}
       <form method="post" action="/jobs/{{ job.id }}/write" class="inline"><button class="btn primary" data-busy="Starting…">Write application</button></form>
     {% endif %}
-    {% if job.url %}<a class="btn" href="{{ job.url }}" target="_blank" rel="noopener noreferrer">Open ad ↗</a>{% endif %}
+    {% if job.url %}<a class="btn" href="{{ job.url|href }}" target="_blank" rel="noopener noreferrer">Open ad ↗</a>{% endif %}
     {% if job.status != 'shortlisted' %}<form method="post" action="/jobs/{{ job.id }}/status" class="inline"><input type="hidden" name="status" value="shortlisted"><button class="btn">☆ Shortlist</button></form>{% endif %}
     {% if app and kept_app(app.status) %}{{ kept_button('Not for me', 'btn ghost') }}
     {% elif job.status != 'dismissed' %}<form method="post" action="/jobs/{{ job.id }}/status" class="inline"{% if app and app.status in ('drafting', 'draft', 'ready') %} data-confirm="Not for me: remove your draft for this job? Copies of the ad are set aside too. You can undo it."{% endif %}><input type="hidden" name="status" value="dismissed"><button class="btn ghost">Not for me</button></form>
@@ -144,10 +144,10 @@
         {% if value %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endif %}
         {% endfor %}
       </dl>
-      {% if job.apply_url %}<p style="margin:.8rem 0 0"><a href="{{ job.apply_url }}" target="_blank" rel="noopener noreferrer">Application page ↗</a></p>{% endif %}
+      {% if job.apply_url %}<p style="margin:.8rem 0 0"><a href="{{ job.apply_url|href }}" target="_blank" rel="noopener noreferrer">Application page ↗</a></p>{% endif %}
       {% if repeats %}
       <p class="small" style="margin:.8rem 0 .2rem"><strong>Also posted at</strong></p>
-      <ul class="bul small">{% for r in repeats %}<li>{% if r.url %}<a href="{{ r.url }}" target="_blank" rel="noopener noreferrer">{{ r.source or 'added by hand' }} ↗</a>{% else %}{{ r.source or 'added by hand' }}{% endif %} <span class="muted">· {{ r.created_at|ago }} · <a href="/jobs/{{ r.id }}">job {{ r.id }}</a></span></li>{% endfor %}</ul>
+      <ul class="bul small">{% for r in repeats %}<li>{% if r.url %}<a href="{{ r.url|href }}" target="_blank" rel="noopener noreferrer">{{ r.source or 'added by hand' }} ↗</a>{% else %}{{ r.source or 'added by hand' }}{% endif %} <span class="muted">· {{ r.created_at|ago }} · <a href="/jobs/{{ r.id }}">job {{ r.id }}</a></span></li>{% endfor %}</ul>
       {% endif %}
     </section>
 

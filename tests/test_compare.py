@@ -8,7 +8,15 @@ from fastapi.testclient import TestClient
 from career_agent import compare, cvdata, db, review, tracker, writer
 from career_agent.web.app import app
 
-from .test_web import _seed
+from .test_web import _seed as _seed_sent
+
+
+def _seed():
+    """An application still to send: a revision is of a draft (what has been sent is never revised)."""
+    ids = _seed_sent()
+    for e in tracker.timeline(ids[2]):
+        tracker.delete_event(ids[2], e["id"])
+    return ids
 
 OLD = """Kære Mette
 

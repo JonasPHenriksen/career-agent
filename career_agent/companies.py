@@ -95,10 +95,13 @@ def _find(key: str) -> dict | None:
 
 def upsert(name: str | None, website: str | None = None, description: str | None = None,
            location: str | None = None) -> int | None:
+    from . import fetch
+
     name = " ".join((name or "").split())[:200]
     key = match_key(name)
     if not name or key in ("", "unknown", "ukendt", "confidential", "fortrolig"):
         return None
+    website = fetch.web_url(website)  # a web address with its https://, or nothing: it becomes a link on the page
     row = _find(key)
     if row:
         patch = {}
@@ -179,7 +182,10 @@ def metrics(company_id: int) -> dict:
         "WHERE j.company_id = ? AND a.applied_at IS NOT NULL", (company_id,))
     events = db.q("SELECT * FROM events WHERE company_id = ?", (company_id,))
     now = db.now()
-    mature = [a for a in apps if a["first_response_at"] or (_days(a["applied_at"], now) or 0) >= 14]
+    # An application counts as unanswered on the day the app itself calls it "no response" (Settings → Automation,
+    # 30 days), not before: at 14 days an employer that simply hadn't got to it yet was graded F.
+    silent_after = int(settings.get("automation").get("ghost_days") or 30)
+    mature = [a for a in apps if a["first_response_at"] or (_days(a["applied_at"], now) or 0) >= silent_after]
     responded = [a for a in apps if a["first_response_at"]]
     waits = [d for a in responded if (d := _days(a["applied_at"], a["first_response_at"])) is not None]
     by_app: dict[int, set[str]] = {}
@@ -188,7 +194,10 @@ def metrics(company_id: int) -> dict:
     interviewed = [a for a in apps if {"interview_invite", "interview_done"} & by_app.get(a["id"], set())]
     generic_after_interview = sum(1 for a in interviewed if "rejected_generic" in by_app.get(a["id"], set()))
     jobs_seen = db.scalar("SELECT COUNT(*) FROM jobs WHERE company_id = ?", (company_id,)) or 0
-    reposts = db.scalar("SELECT COUNT(*) FROM jobs WHERE company_id = ? AND reposted = 1", (company_id,)) or 0
+    # Posted again after the first ad: not the same ad found a second time on another site, which is set aside as
+    # a copy (2026-12-11: Nine United lost 15 points for four "re-posts", most of them copies from other job boards).
+    reposts = db.scalar("SELECT COUNT(*) FROM jobs WHERE company_id = ? AND reposted = 1 AND duplicate_of IS NULL",
+                        (company_id,)) or 0
     m = {
         "applications": len(apps),
         "mature": len(mature),
@@ -232,6 +241,9 @@ def respect_score(m: dict, rating: int | None) -> tuple[int | None, str, list[st
     if m["feedback"]:
         score += 10
         reasons.append("Gave real feedback")
+    if m["interviews"]:  # the best answer there is: until 2026-12-11 it counted no more than a template rejection
+        score += 10
+        reasons.append("Invited you to an interview")
     if m["generic_after_interview"]:
         score -= 10
         reasons.append("Sent a template rejection after an interview")

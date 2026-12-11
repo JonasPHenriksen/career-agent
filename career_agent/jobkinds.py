@@ -60,6 +60,7 @@ EMPLOYMENT_RULES: dict[str, re.Pattern] = {
 }
 PERMANENT = re.compile(r"\bpermanent\b|\bfast\b|\bfastans\w*|\btidsubegrænset", re.I)
 FULL_TIME = re.compile(r"\bfull[- ]?time\b|\bfuldtid\w*|\bfuld-|\bpermanent\b|\bfast\b|\bfastansat|\btidsubegrænset", re.I)
+_SAYS_FULL_TIME = re.compile(r"\bfull[- ]?time\b|\bfuldtid\w*", re.I)  # the hours only: "fast deltidsstilling" is part-time
 
 # Body text: only phrases that can't be about something else in the ad.
 TEXT_RULES: dict[str, re.Pattern] = {
@@ -78,6 +79,8 @@ def kinds_of(title: str | None, text: str | None = None, employment_type: str | 
             continue
         if key == "volunteer" and VOLUNTEER_MANAGER.search(t) and not UNPAID.search(t):
             continue
+        if key == "part_time" and _SAYS_FULL_TIME.search(t):
+            continue  # "deltids- eller fuldtidsstilling": either, so not a part-time job (as for the employment type)
         found.add(key)
     emp = (employment_type or "").strip()
     if emp:

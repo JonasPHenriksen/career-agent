@@ -438,7 +438,7 @@ def parse(job_id: int, use_text: bool = False) -> dict:
         "company_id": company_id, "location": location,
         "work_mode": d["work_mode"], "employment_type": d["employment_type"] or None,
         "seniority": d["seniority"], "language": J.lang_code(d["language"]),
-        "posted_at": posted, "deadline": deadline, "apply_url": d["apply_url"] or None,
+        "posted_at": posted, "deadline": deadline, "apply_url": fetch.web_url(d["apply_url"]),
         "apply_method": d["apply_method"], "contact_name": d["contact_name"] or None,
         "contact_email": d["contact_email"] or None, "contact_phone": d["contact_phone"] or None,
         "salary": d["salary"] or None, "summary": d["summary"], "description": description[:60000],
@@ -949,9 +949,16 @@ def retire_locked_copies(job_id: int, company: str | None, title: str | None, lo
     return n
 
 
+COPIES_OF = ("WITH RECURSIVE copies(id) AS (SELECT id FROM jobs WHERE duplicate_of = ?1 "
+             "UNION SELECT j.id FROM jobs j JOIN copies c ON j.duplicate_of = c.id) ")
+
+
 def repeats_of(job_id: int) -> list[dict]:
-    return db.q("SELECT j.id, j.url, j.created_at, s.name AS source FROM jobs j LEFT JOIN sources s "
-                "ON s.id = j.source_id WHERE j.duplicate_of = ? ORDER BY j.id", (job_id,))
+    """The job's copies, and their copies: a copy can have had copies of its own before it was set aside
+    (2026-12-11: 5067 was a copy of 4965, itself a copy of 4941, and was missing from 4941's page and ad check).
+    Each keeps pointing at the job it was judged a copy of, so one you bring back takes its own copies along."""
+    return db.q(COPIES_OF + "SELECT j.id, j.url, j.created_at, s.name AS source FROM jobs j LEFT JOIN sources s "
+                "ON s.id = j.source_id WHERE j.id IN (SELECT id FROM copies) AND j.id != ?1 ORDER BY j.id", (job_id,))
 
 
 def mark_existing_repeats() -> int:
@@ -1184,8 +1191,9 @@ def job_block(job: dict, max_chars: int = 30000, place: bool = True) -> str:
 def score(job_id: int) -> dict:
     job = get(job_id)
     if job and job["source_id"] is not None and not db.q1("SELECT id FROM applications WHERE job_id = ?", (job_id,)):
-        # covers jobs read before the setting changed; no model call
-        skip = jobkinds.unwanted(job["title"], None, job["employment_type"], job["seniority"])
+        # covers jobs read before the setting changed; no model call. Never a job you chose to keep (parse() leaves
+        # those alone too): pressing Analyse on a set-aside temporary job read it and then set it aside again here.
+        skip = None if job["keep"] else jobkinds.unwanted(job["title"], None, job["employment_type"], job["seniority"])
         if skip:
             _filter_out(job_id, jobkinds.skip_note(skip[1]))
             return {"skipped": skip[1]}
@@ -1308,6 +1316,7 @@ def create_application(job_id: int, auto: bool = False, instructions: str | None
                                         "auto_drafted": 1 if auto else 0, "instructions": instructions,
                                         "created_at": db.now(), "updated_at": db.now()})
     db.ex("UPDATE jobs SET status = 'shortlisted' WHERE id = ? AND status IN ('new', 'filtered')", (job_id,))
+    sweep_copies_later(job_id)
     if draft:
         tasks.enqueue("draft_application", {"application_id": app_id}, ref=f"app:{app_id}")
     return app_id
@@ -1318,6 +1327,35 @@ def set_status(job_id: int, status: str) -> None:
         dismiss(job_id)
     elif status in dict(JOB_STATUSES):
         db.update("jobs", job_id, {"status": status, "updated_at": db.now()})
+        if status == "shortlisted":
+            sweep_copies_later(job_id)
+
+
+def _waiting_copies(job: dict) -> list[dict]:
+    """Jobs still waiting in the inbox with this job's employer and title."""
+    if not job or not job["title"] or not job["company_name"] or job["duplicate_of"]:
+        return []
+    return [r for r in db.q("SELECT * FROM jobs WHERE duplicate_of IS NULL AND id != ? AND status = 'new' "
+                            "AND title IS NOT NULL AND company_name IS NOT NULL", (job["id"],))
+            if same_name(job["company_name"], job["title"], r["company_name"], r["title"])]
+
+
+def sweep_copies_later(job_id: int) -> None:
+    """You shortlisted this job or started an application for it: its copies already waiting in the inbox are set
+    aside too, as new ones are when they arrive (find_same_job, _YOURS) and as "Not for me" does at once. Queued,
+    since a model confirms each copy (2026-12-11: only copies arriving afterwards were caught, so the copy of a job
+    you had applied to stayed in the inbox and was set aside by hand)."""
+    if _waiting_copies(db.q1("SELECT * FROM jobs WHERE id = ?", (job_id,))):
+        tasks.enqueue("sweep_copies", {"job_id": job_id}, ref=f"job:{job_id}")
+
+
+def sweep_copies(job_id: int) -> dict:
+    """The queued half of sweep_copies_later."""
+    job = db.q1("SELECT * FROM jobs WHERE id = ?", (job_id,))
+    yours = job and (job["status"] == "shortlisted" or db.q1("SELECT 1 FROM applications WHERE job_id = ?", (job_id,)))
+    if not yours:
+        return {"skipped": "no longer shortlisted"}
+    return {"copies": _set_aside_copies(job, _waiting_copies(job), days=DISMISSED_DAYS)}
 
 
 def dismiss(job_id: int) -> dict | None:

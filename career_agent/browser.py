@@ -9,9 +9,10 @@ exist, that it's a PDF, that a site refuses the app. Feeds, APIs and robots.txt 
 When the rules still can't tell, the model reads the page and answers what you'd answer at a glance: is this a live
 ad for the job, and where is it.
 
-Limits, on purpose: only pages the site's robots rules allow (as for every fetch), the app's own user agent (no
-pretending to be a person), nothing behind a login, no CAPTCHAs, and a site that refused the app (access.py) is
-not opened in the browser to get around it. Images, fonts and video aren't loaded: a lighter visit, the same text. The model reads at most MODEL_LOOKS_PER_DAY pages a
+Limits, on purpose: only pages the site's robots rules allow (as for every fetch) and only on the public internet
+(fetch.public), the same user agent as the app's plain requests (fetch.UA, a desktop browser's: nothing is done to
+look more like a person than that), nothing behind a login, no CAPTCHAs, and a site that refused the app (access.py)
+is not opened in the browser to get around it. Images, fonts and video aren't loaded: a lighter visit, the same text. The model reads at most MODEL_LOOKS_PER_DAY pages a
 day, so it never becomes a batch; every look is kept in state["page_looks"] and shown on Data checks, so a recurring
 pattern can become a free rule at the next source review."""
 from __future__ import annotations
@@ -59,9 +60,24 @@ def _route(route) -> None:
     req = route.request
     if req.resource_type in _SKIP_RESOURCES:
         return route.abort()
+    # Nothing a page asks for may reach this computer or the home network: its scripts run here, on the server, and
+    # a form posted to http://127.0.0.1:8765 would reach the app itself past the login (2026-12-11).
+    if req.url.startswith("http") and not fetch.public(req.url):
+        return route.abort()
     if req.is_navigation_request() and req.url.startswith("http") and not robots.allowed(req.url):
         return route.abort()
     return route.continue_()
+
+
+def _launch(p):
+    """Chromium with its own sandbox on, so a page that breaks out of the renderer still isn't loose on the server
+    as the app's user (Playwright switches it off unless asked). Where the system doesn't allow the sandbox, as
+    before without it, and the log says so."""
+    try:
+        return p.chromium.launch(headless=True, chromium_sandbox=True)
+    except Exception as e:  # noqa: BLE001 - no usable sandbox here
+        log.warning("Chromium's sandbox isn't available here (%s); opening pages without it", str(e).splitlines()[0][:200])
+        return p.chromium.launch(headless=True)
 
 
 def render(url: str, ad: bool = False) -> tuple[str, str] | None:
@@ -70,7 +86,7 @@ def render(url: str, ad: bool = False) -> tuple[str, str] | None:
 
     A list (ad=False) is opened fully: "show more" pressed, the next pages read. One ad (ad=True) only has its text
     unfolded ("Læs mere"): never a "see more jobs" or a next page, whose jobs would end up in the ad's text."""
-    if not url or not robots.allowed(url):
+    if not url or not fetch.public(url) or not robots.allowed(url):
         return None
     from . import access
 
@@ -83,10 +99,15 @@ def render(url: str, ad: bool = False) -> tuple[str, str] | None:
     with _lock:
         try:
             with sync_playwright() as p:
-                b = p.chromium.launch(headless=True)
+                b = _launch(p)
                 try:
-                    page = b.new_page(user_agent=fetch.UA, locale="da-DK")
-                    page.route("**/*", _route)
+                    # The rules below are the context's, not one page's: a page a script opens (a popup) is held to
+                    # them too. A service worker asks for things out of their sight and a WebSocket never passes
+                    # them, and reading an ad needs neither: none is registered, and a socket is closed at once.
+                    ctx = b.new_context(user_agent=fetch.UA, locale="da-DK", service_workers="block")
+                    ctx.route("**/*", _route)
+                    ctx.route_web_socket("**/*", lambda ws: ws.close())
+                    page = ctx.new_page()
                     page.goto(url, wait_until="domcontentloaded", timeout=TIMEOUT_MS)
                     try:
                         page.wait_for_load_state("networkidle", timeout=SETTLE_MS)

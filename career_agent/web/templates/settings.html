@@ -10,7 +10,7 @@
     {% for mid, label in claude_code_earlier %}<option value="claude_code|{{ mid }}" {{ 'selected' if current.provider == 'claude_code' and current.model == mid }}>{{ label }}{{ '' if st.claude_code else ' (Claude Code not found)' }}</option>{% endfor %}
     {% if current.provider == 'claude_code' and current.model not in (claude_code_models + claude_code_earlier)|map(attribute=0)|list %}<option value="claude_code|{{ current.model }}" selected>{{ current.model }} (not on your plan now)</option>{% endif %}
   </optgroup>
-  <optgroup label="On this Mac (Ollama, private and free)">
+  <optgroup label="On this computer (Ollama, private and free)">
     {% for m in st.ollama_chat_models %}<option value="ollama|{{ m }}" {{ 'selected' if current.provider == 'ollama' and current.model == m }}>{{ m }}</option>{% else %}<option disabled>No Ollama models found</option>{% endfor %}
     {% if current.provider == 'ollama' and current.model not in st.ollama_chat_models %}<option value="ollama|{{ current.model }}" selected>{{ current.model }} (not installed)</option>{% endif %}
   </optgroup>
@@ -26,9 +26,9 @@
 <section class="card" id="models">
   <h2>AI models</h2>
   <div class="grid-3" style="margin-bottom:1rem">
-    <div class="card flat"><strong>Ollama on this Mac</strong><div class="small">{% if st.ollama_running %}<span class="pill good">running</span> {{ st.ollama_models|length }} model{{ 's' if st.ollama_models|length != 1 }}{% elif st.ollama_models %}<span class="pill">stopped</span> {{ st.ollama_models|length }} model{{ 's' if st.ollama_models|length != 1 }} installed; it starts when a step needs it{% else %}<span class="pill bad">no models</span> install Ollama and pull a model{% endif %}</div></div>
+    <div class="card flat"><strong>Ollama on the computer the app runs on</strong><div class="small">{% if st.ollama_running %}<span class="pill good">running</span> {{ st.ollama_models|length }} model{{ 's' if st.ollama_models|length != 1 }}{% elif st.ollama_models %}<span class="pill">stopped</span> {{ st.ollama_models|length }} model{{ 's' if st.ollama_models|length != 1 }} installed; it starts when a step needs it{% else %}<span class="pill bad">no models</span> install Ollama and pull a model{% endif %}</div></div>
     <div class="card flat"><strong>Claude Code</strong><div class="small">{% if st.claude_code %}<span class="pill good">found</span> uses your Claude subscription{% else %}<span class="pill">not found</span>{% endif %}</div></div>
-    <div class="card flat"><strong>Privacy</strong><div class="small">{% if st.local_only %}<span class="pill good">local only</span> nothing leaves this Mac{% else %}<span class="pill">cloud allowed</span>{% endif %}</div></div>
+    <div class="card flat"><strong>Privacy</strong><div class="small">{% if st.local_only %}<span class="pill good">local only</span> nothing leaves the computer the app runs on{% else %}<span class="pill">cloud allowed</span>{% endif %}</div></div>
   </div>
 
   <form method="post" action="/settings/models">
@@ -44,7 +44,7 @@
         <div class="field"><label for="concurrency">Parallel tasks <span class="hint">(0 = automatic)</span></label><input id="concurrency" type="number" name="concurrency" value="{{ cfg.concurrency }}" min="0" max="8"></div>
         <div class="field"><label for="claude_code_path">Claude Code program <span class="hint">· empty = find it automatically</span></label><input id="claude_code_path" type="text" name="claude_code_path" value="{{ cfg.claude_code_path or '' }}" placeholder="{{ st.claude_code or 'claude' }}"></div>
       </div>
-      <label class="check"><input type="checkbox" name="local_only" value="1" {{ 'checked' if cfg.local_only }}> <span><strong>Local only:</strong> block all cloud models, so your documents never leave this Mac.</span></label>
+      <label class="check"><input type="checkbox" name="local_only" value="1" {{ 'checked' if cfg.local_only }}> <span><strong>Local only:</strong> block all cloud models, so your documents never leave the computer the app runs on.</span></label>
       <label class="check"><input type="checkbox" name="redact_for_cloud" value="1" {{ 'checked' if cfg.redact_for_cloud }}> <span>Remove CPR/ID numbers, bank and card numbers before anything is sent to a cloud model.</span></label>
     </details>
     <div class="row" style="margin-top:.8rem"><button class="btn primary">Save model settings</button>
@@ -70,7 +70,7 @@
     <button class="btn" data-busy="Checking…" {{ 'disabled' if claude_plan_busy }}>Check again</button>
   </form>
   {% else %}
-  <p class="small">Claude Code wasn't found on this Mac. Install it from claude.com/claude-code (or open the Claude desktop app's Code tab once), then reload this page.</p>
+  <p class="small">Claude Code wasn't found on the computer the app runs on. Install it from claude.com/claude-code (or open the Claude desktop app's Code tab once), then reload this page.</p>
   {% endif %}
 </section>
 
@@ -131,18 +131,19 @@
 <section class="card" id="search">
   <h2>Search &amp; fact check</h2>
   <div class="grid-3" style="margin-bottom:1rem">
-    <div class="card flat"><strong>Search by meaning</strong><div class="small">{% if search.available %}<span class="pill good">on</span> {{ search.model }} on this Mac{% else %}<span class="pill">off</span> keyword search only{% endif %}</div></div>
+    <div class="card flat"><strong>Search by meaning</strong><div class="small">{% if search.available %}<span class="pill good">on</span> {{ search.model }} on the computer the app runs on{% else %}<span class="pill">off</span> keyword search only{% endif %}</div></div>
     <div class="card flat"><strong>Indexed passages</strong><div class="small">{{ search.embedded }} of {{ search.passages }}</div></div>
     <div class="card flat"><strong>Fact check</strong><div class="small">uses the {{ {'analysis': 'Analysis', 'writing': 'Writing'}.get(cfg.check_with, 'automatically chosen') }} model</div></div>
   </div>
-  <p class="small text-2">Your documents are split into passages and indexed locally. That lets drafts use the facts most relevant to each job when not everything fits (mostly with local models), picks the most similar past letters as examples, and lets the fact check look through your original documents before calling a claim unsupported. Nothing leaves this Mac.</p>
+  <p class="small text-2">Your documents are split into passages and indexed locally. That lets drafts use the facts most relevant to each job when not everything fits (mostly with local models), picks the most similar past letters as examples, and lets the fact check look through your original documents before calling a claim unsupported. Nothing leaves the computer the app runs on.</p>
   <form method="post" action="/settings/search">
     <div class="fields-2">
       <div class="field"><label for="embed_model">Embedding model in Ollama <span class="hint">· multilingual, so Danish and English match</span></label><input id="embed_model" name="embed_model" type="text" value="{{ search.model }}"></div>
       <div class="field"><label for="check_with">Fact check with</label><select id="check_with" name="check_with"><option value="auto" {{ 'selected' if cfg.check_with not in ('writing', 'analysis') }}>Automatic (Claude if it writes, otherwise the faster local model)</option><option value="writing" {{ 'selected' if cfg.check_with == 'writing' }}>Writing model</option><option value="analysis" {{ 'selected' if cfg.check_with == 'analysis' }}>Analysis model</option></select></div>
     </div>
     <div class="row"><button class="btn primary">Save</button>
-      {% if not search.available %}<button class="btn" formaction="/settings/pull-model" data-busy="Starting…">Download {{ search.model }} (about 1 GB)</button>{% endif %}
+      {# Only where Ollama runs: without it the download waited in the queue for good #}
+      {% if not search.available and st.ollama_running %}<button class="btn" formaction="/settings/pull-model" data-busy="Starting…">Download {{ search.model }} (about 1 GB)</button>{% endif %}
       <button class="btn ghost" formaction="/settings/reindex" data-busy="Starting…">Re-index documents</button>
       <a class="btn ghost" href="/search">Search your documents</a></div>
   </form>
@@ -150,7 +151,7 @@
 
 <section class="card" id="sources">
   <h2>Job sources</h2>
-  <p class="small text-2">Watched automatically. New jobs are screened, read and scored; strong matches get a draft. For Jobindex, run a search on jobindex.dk and paste the address of the results page (it becomes an RSS feed automatically). Most job sites' search pages work, as do any RSS feeds. The app follows each site's rules for robots (robots.txt) and tells you when an address isn't allowed. On Jobindex that means up to two search words and a region (<code>area=storkbh</code>), but no distance, municipality or page number, so a feed shows the newest 20 jobs. To get every job in a filtered search, or Jobnet, collect the results pages yourself (below).</p>
+  <p class="small text-2">Watched automatically. New jobs are screened, read and scored (and the best-ranked drafted, if you switch that on under Automation). For Jobindex, run a search on jobindex.dk and paste the address of the results page (it becomes an RSS feed automatically). Most job sites' search pages work, as do any RSS feeds. The app follows each site's rules for robots (robots.txt) and tells you when an address isn't allowed. On Jobindex that means up to two search words and a region (<code>area=storkbh</code>), but no distance, municipality or page number, so a feed shows the newest 20 jobs. To get every job in a filtered search, or Jobnet, collect the results pages yourself (below).</p>
   {% if sources %}
   <div class="table-wrap">
   <table class="data" style="margin-bottom:1rem">
@@ -201,7 +202,7 @@
     <tbody>
       {% for s in collect_searches %}
       <tr>
-        <td><a href="{{ s.url }}" target="_blank" rel="noopener noreferrer"><strong>{{ s.name }}</strong></a><div class="small muted" style="word-break:break-all">{{ s.url }}</div></td>
+        <td><a href="{{ s.url|href }}" target="_blank" rel="noopener noreferrer"><strong>{{ s.name }}</strong></a><div class="small muted" style="word-break:break-all">{{ s.url }}</div></td>
         <td class="small">{{ s.last_at|ago or 'never' }}</td>
         <td><form method="post" action="/collect/searches/remove" class="inline" data-confirm="Remove this saved search?"><input type="hidden" name="url" value="{{ s.url }}"><button class="btn small ghost danger">Remove</button></form></td>
       </tr>

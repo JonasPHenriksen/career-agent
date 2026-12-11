@@ -358,7 +358,8 @@ def test_an_ad_up_for_months_without_a_deadline_says_to_ask_first(fake):
     listing = c.get("/jobs").text
     assert "· ask first" in listing and "open since" in listing
     page = c.get(f"/jobs/{old}").text
-    assert "months without a deadline." in page and 'href="mailto:mh@brinkholm.example"' in page
+    assert "months without a deadline." in page and "Mette Holm mh@brinkholm.example" in page
+    assert "mailto:" not in page, "the address is there to copy: no link that opens an email program (2026-11-30)"
     assert "months without a deadline." not in c.get(f"/jobs/{newer}").text
     app_id = jobs.create_application(old, draft=False)
     assert "months without a deadline." in c.get(f"/applications/{app_id}?tab=letter").text

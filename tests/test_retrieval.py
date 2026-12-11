@@ -107,13 +107,17 @@ def test_fact_check_finds_evidence_in_documents(fake):
     doc_id, _ = ingest.import_bytes("cv.txt", CV_TEXT.encode())
     profile.analyze_document(doc_id)
     approve_waiting()
+    # A reference from the employer: a paper about your work. Your own CV and letters are not evidence (2026-12-11).
+    ref_id, _ = ingest.import_bytes("udtalelse.txt", "Udtalelse fra Danske Bank.\n\nSara ledte et team på 8 udviklere.".encode())
+    db.update("documents", ref_id, {"kind": "reference", "authored": 0, "status": "analyzed"})
+    retrieval.index_document(ref_id)
     job_id = __import__("career_agent").jobs.add_from_text(JOB_TEXT)
     __import__("career_agent").jobs.parse(job_id, use_text=True)
     app_id = __import__("career_agent").jobs.create_application(job_id)
     writer.draft(app_id)
     claims = db.jload(tracker.app_with_job(app_id)["claims"])
     sourced = [c for c in claims["claims"] if c.get("source")]
-    assert len(sourced) == 1, "only the claim the CV really backs gets a source"
+    assert len(sourced) == 1, "only the claim the reference really backs gets a source"
     assert "8 udviklere" in sourced[0]["text"]
-    assert sourced[0]["source"]["document_id"] == doc_id and sourced[0]["status"] == "supported"
+    assert sourced[0]["source"]["document_id"] == ref_id and sourced[0]["status"] == "supported"
     assert any(c["status"] == "unsupported" and "12 udviklere" in c["text"] for c in claims["claims"])

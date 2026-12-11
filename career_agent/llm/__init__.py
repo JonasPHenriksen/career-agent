@@ -170,7 +170,7 @@ def _build(tier: str, effort: str | None, purpose: str | None = None):
             raise LLMConfigError("Local-only mode is on, so cloud models (Claude Code too) are blocked.")
         binary = find_claude_binary(cfg.get("claude_code_path") or None)
         if not binary:
-            raise LLMConfigError("Claude Code wasn't found on this Mac. Install it, or set its path in Settings → AI models.")
+            raise LLMConfigError("Claude Code wasn't found on this computer. Install it, or set its path in Settings → AI models.")
         return ClaudeCodeProvider(model=model, binary=binary, token=keychain.get(CLAUDE_CODE_TOKEN) or "",
                                   effort=effort)
     raise LLMConfigError(f"Unknown AI provider '{provider}'.")
@@ -378,7 +378,7 @@ def model_choices() -> list[tuple[str, list[tuple[str, str]]]]:
             groups.append(("Claude Code: earlier versions", [(f"claude_code|{m}", label) for m, label in earlier]))
     local = [m.get("name") for m in _chat_models(ollama_models(cfg.get("ollama_url") or "http://localhost:11434"))]
     if local:
-        groups.append(("On this Mac (Ollama)", [(f"ollama|{m}", m) for m in local]))
+        groups.append(("On this computer (Ollama)", [(f"ollama|{m}", m) for m in local]))
     _choices_cache.update(at=time.monotonic(), value=groups)
     return groups
 

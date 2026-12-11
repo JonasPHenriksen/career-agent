@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import logging
 import re
@@ -9,7 +10,7 @@ import tempfile
 from contextlib import asynccontextmanager
 from datetime import date, datetime
 from pathlib import Path
-from urllib.parse import quote, urlencode, urlparse
+from urllib.parse import parse_qsl, quote, urlencode, urlparse
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
@@ -17,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import escape
 
-from .. import (adcheck, attachments, backup, brand, browser, collect, companies, compare, config, cvdata, cvrender, db, emails, exporter, history, ingest, insights, jobkinds, jobs, keychain, knowledge, llm,
+from .. import (adcheck, attachments, backup, brand, browser, collect, companies, compare, config, cvdata, cvrender, db, emails, exporter, fetch, history, ingest, insights, jobkinds, jobs, keychain, knowledge, llm,
                 profile, rank, redo, retrieval, review, settings, sources, tasks, todos, tracker, voice, writer)
 from . import helpers
 from .. import health as data_health  # the app's own /health endpoint is named health
@@ -64,6 +65,7 @@ async def lifespan(_app: FastAPI):
         tasks.recover()
         jobs.tidy_after_update()
         jobs.recheck_reach()
+        adcheck.second_look_once()
         tasks.catch_up()
         llm.backfill_refs()
         retrieval.backfill_chunks()
@@ -105,6 +107,34 @@ def _netloc(url: str) -> str:
         return ""
 
 
+def _from_another_site(request: Request, host: str) -> bool:
+    """A browser says where a form post came from: Origin, and current browsers Sec-Fetch-Site as well. The whole
+    origin must be the address this request came to, port included: on a server, another site on another port of the
+    same machine (and its login cookie, which browsers share across ports) mustn't post here. An Origin of "null" is
+    what a page sends that hides where it is from (a sandboxed frame, a form posted from https down to http, a page
+    that sends no referrer). This app's own pages never do, so it counts as another site. 2026-12-11: until then
+    "null" was let through, and a job page opened in the app's own headless browser, on the server, could post to
+    http://127.0.0.1:8765 past the login and change any setting. No Origin at all is no browser (a script on this
+    computer, the tests): there is nothing to compare."""
+    site = (request.headers.get("sec-fetch-site") or "").lower()
+    if site and site not in ("same-origin", "none"):
+        return True
+    origin = request.headers.get("origin")
+    return bool(origin) and not (own_host(_hostname(origin)) and _netloc(origin) == host.lower())
+
+
+# What every answer tells the browser: run no script but the app's own (so a link or a text that slipped in from a
+# job site can't run one), let no other site frame the app or take its forms, guess no file types, and tell other
+# sites nothing about where a link was clicked.
+SECURITY_HEADERS = {
+    "Content-Security-Policy": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
+                               "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "same-origin",
+}
+
+
 @app.middleware("http")
 async def local_guard(request: Request, call_next):
     """Only answer requests addressed to this computer (or the proxy names in CAREER_AGENT_HOSTS), and refuse
@@ -112,16 +142,23 @@ async def local_guard(request: Request, call_next):
     host = request.headers.get("host") or ""
     if "@" in host or "/" in host or not own_host(_hostname("//" + host)):
         return PlainTextResponse("Forbidden host", status_code=403)
+    path = request.url.path
+    # Behind a proxy with a login (config.PROXY_SECRET): only what came through it is answered. The two addresses
+    # a health check on the server asks stay open; they say how busy the queue is and nothing of yours.
+    if config.PROXY_SECRET and path not in ("/api/queue", "/health") and not hmac.compare_digest(
+            (request.headers.get("x-career-agent-proxy") or "").encode(), config.PROXY_SECRET.encode()):
+        return PlainTextResponse("Career Agent is opened through its own address, the one with the login.", status_code=403)
     # The Collect jobs bookmark posts from the job site's own tab; /collect/take checks the bookmark's key instead.
-    # The whole origin must be the address this request came to, port included: on a server, another site on another
-    # port of the same machine (and its login cookie, which browsers share across ports) mustn't post here.
-    if request.method not in ("GET", "HEAD", "OPTIONS") and request.url.path != "/collect/take":
-        origin = request.headers.get("origin")
-        if origin and origin != "null" and not (own_host(_hostname(origin)) and _netloc(origin) == host.lower()):
-            return PlainTextResponse("Cross-site request blocked", status_code=403)
-    if not request.url.path.startswith("/static") and request.url.path != "/api/queue":  # /api/queue: health checks
+    if request.method not in ("GET", "HEAD", "OPTIONS") and path != "/collect/take" and _from_another_site(request, host):
+        return PlainTextResponse("Cross-site request blocked", status_code=403)
+    # /api/queue and /health: health checks. /collect/take: reachable without the login, so it counts only once its
+    # key fits.
+    if not path.startswith("/static") and path not in ("/api/queue", "/health", "/collect/take"):
         tasks.seen()  # someone has the app open: the queue may work (Settings → Automation)
-    return await call_next(request)
+    response = await call_next(request)
+    for name, value in SECURITY_HEADERS.items():
+        response.headers.setdefault(name, value)
+    return response
 
 
 @app.middleware("http")
@@ -186,13 +223,18 @@ def back(request: Request, fallback: str = "/") -> str:
         return fallback
     p = urlparse(ref)
     if p.path:
-        return p.path + (f"?{p.query}" if p.query else "")
+        # Without the last click's message and undo: carried along, the page showed the old message over an Undo
+        # that undid the newer change, and the address grew with every click (2026-12-11).
+        query = urlencode([(k, v) for k, v in parse_qsl(p.query, keep_blank_values=True) if k not in ("msg", "err", "undo")])
+        return p.path + (f"?{query}" if query else "")
     return fallback
 
 
 async def form(request: Request) -> dict:
     data = await request.form()
-    return {k: (v.strip() if isinstance(v, str) else v) for k, v in data.items()}
+    # A browser sends a text box's line breaks as CR LF. Everything here is kept, compared and split on LF alone:
+    # a letter saved with CR LF had its greeting fact-checked as part of its first sentence (2026-12-11).
+    return {k: (v.replace("\r\n", "\n").replace("\r", "\n").strip() if isinstance(v, str) else v) for k, v in data.items()}
 
 
 def done_response() -> Response:
@@ -218,7 +260,7 @@ def llm_ready() -> tuple[bool, str]:
         if not t.get("provider") or not t.get("model"):
             return False, "Choose an AI model in Settings."
         if t["provider"] == "claude_code" and not llm.find_claude_binary(cfg.get("claude_code_path") or None):
-            return False, "Claude Code wasn't found on this Mac. See Settings → Claude through Claude Code."
+            return False, "Claude Code wasn't found on this computer. See Settings → Claude through Claude Code."
     return True, ""
 
 
@@ -328,9 +370,9 @@ async def open_add(request: Request):
     from .. import openapps
 
     f = await form(request)
-    try:
-        out = openapps.add(f.get("name", ""), f.get("town", ""), url=f.get("url", ""), daily=f.get("daily") == "1",
-                           note=f.get("note", ""))
+    try:  # in a thread: it asks the employer's site for its robots rules, and nothing else may wait for that
+        out = await asyncio.to_thread(openapps.add, f.get("name", ""), f.get("town", ""), url=f.get("url", ""),
+                                      daily=f.get("daily") == "1", note=f.get("note", ""))
     except ValueError as e:
         return go("/open?km=25#add", err=str(e))
     msg = f"Added, {out['town']} · {out['km']} km."
@@ -343,6 +385,7 @@ async def open_add(request: Request):
 
 @app.post("/open/{company_id}/fit")
 def open_fit(request: Request, company_id: int, km: int = 10):
+    need(db.q1("SELECT id FROM companies WHERE id = ?", (company_id,)))
     tasks.enqueue("employer_fit", {"company_id": company_id}, ref=f"company:{company_id}")
     return go(f"/open?km={km}#c{company_id}", msg="Judging how well you could fit there. The verdict shows here in a minute.")
 
@@ -351,6 +394,7 @@ def open_fit(request: Request, company_id: int, km: int = 10):
 def open_draft(request: Request, company_id: int):
     from .. import openapps
 
+    need(db.q1("SELECT id FROM companies WHERE id = ?", (company_id,)))
     app_id = openapps.draft(company_id)
     return go(f"/applications/{app_id}", msg="Drafting an open application. It shows here when it's written.")
 
@@ -360,6 +404,7 @@ async def open_hide(request: Request, company_id: int, km: int = 10):
     from .. import openapps
 
     on = (await request.form()).get("on", "1") == "1"
+    need(db.q1("SELECT id FROM companies WHERE id = ?", (company_id,)))
     openapps.hide(company_id, on)
     return go(f"/open?km={km}", msg="Hidden from open applications." if on else "Back in open applications.")
 
@@ -445,6 +490,7 @@ async def jobs_add(request: Request):
 
 JOB_SORTS = [("best", "Best for you first"), ("score", "Best fit first"), ("urgent", "Most urgent first"),
              ("newest", "Newest first")]
+JOBS_SHOWN = 300  # jobs on one page of the list
 # No "open applications" filter here (removed 2026-12-08): an employer's "apply unsolicited" post is set aside when
 # it's read, and only feeds the Open applications page, which is where open applications live.
 
@@ -476,9 +522,10 @@ def jobs_list(request: Request, view: str = "inbox", sort: str = "best", q: str 
     elif view == "expired":
         where.append(f"NOT {jobs.open_sql()} AND a.id IS NULL")
         params.append(today_s)
-    if q:
-        where.append("(j.title LIKE ? OR j.company_name LIKE ? OR c.name LIKE ? OR j.location LIKE ?)")
-        params += [f"%{q}%"] * 4
+    if q:  # the words as typed: % and _ are letters here, not "anything"
+        like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        where.append("(" + " OR ".join(f"{col} LIKE ? ESCAPE '\\'" for col in ("j.title", "j.company_name", "c.name", "j.location")) + ")")
+        params += [like] * 4
     order = {"score": "j.fit_score IS NULL, j.fit_score DESC, j.id DESC"}.get(sort, "j.id DESC")
     sql = ("SELECT j.*, a.id AS app_id, a.status AS app_status, c.name AS employer FROM jobs j "
            "LEFT JOIN applications a ON a.job_id = j.id LEFT JOIN companies c ON c.id = j.company_id"
@@ -486,8 +533,9 @@ def jobs_list(request: Request, view: str = "inbox", sort: str = "best", q: str 
     rows = db.q(sql, params)  # ranked here, not in SQL: distance and employer size count too (rank.py)
     if view == "needs-text":
         rows = [r for r in rows if jobs.needs_text(r)]
-    rows =(rank.best_first(rows) if sort == "best" else rank.urgent_first(rows) if sort == "urgent"
-            else rank.annotate(rows))[:300]
+    rows = (rank.best_first(rows) if sort == "best" else rank.urgent_first(rows) if sort == "urgent"
+            else rank.annotate(rows))
+    total, rows = len(rows), rows[:JOBS_SHOWN]  # the page says so when there are more than it shows
     today_d = date.today()
     grades: dict = {}
     for r in rows:
@@ -511,7 +559,7 @@ def jobs_list(request: Request, view: str = "inbox", sort: str = "best", q: str 
     }
     busy = db.scalar("SELECT COUNT(*) FROM tasks WHERE kind IN ('parse_job', 'score_job', 'poll_source', 'collect_jobs') "
                      "AND status IN ('queued', 'running')") or 0
-    return render(request, "jobs.html", rows=rows, view=view, sort=sort, q=q, counts=counts, busy=busy,
+    return render(request, "jobs.html", rows=rows, total=total, view=view, sort=sort, q=q, counts=counts, busy=busy,
                   sources=db.q("SELECT * FROM sources WHERE kind != 'collect' AND enabled = 1 ORDER BY id"), sorts=JOB_SORTS,
                   searches=collect.searches(), searches_at=collect.last_collected())
 
@@ -613,7 +661,9 @@ async def job_reparse(request: Request, job_id: int):
     job = need(jobs.get(job_id))
     change = {"parse_status": "pending", "parse_error": None}
     if job["status"] == "filtered":  # you looked and want it: never set aside automatically again
-        change.update(status="new", keep=1, duplicate_of=None)
+        # Its note was the app's reason for setting it aside, no longer true; kept, it showed as "Your notes" and
+        # went to the letter writer as your notes on the job.
+        change.update(status="new", keep=1, duplicate_of=None, notes=None)
     db.update("jobs", job_id, change)
     tasks.enqueue("parse_job", {"job_id": job_id, "use_text": not job["url"], **chosen_model(f)}, ref=f"job:{job_id}")
     return go(f"/jobs/{job_id}", msg=with_model_msg(f, "Reading the ad again") + "…")
@@ -623,9 +673,13 @@ async def job_reparse(request: Request, job_id: int):
 async def job_text(request: Request, job_id: int):
     f = await form(request)
     text = f.get("text", "")
+    job = need(jobs.get(job_id))
     if len(text) < 80:
         return go(f"/jobs/{job_id}", err="Paste the full text of the ad.")
-    db.update("jobs", job_id, {"description": text, "parse_status": "pending", "parse_error": None})
+    change = {"description": text, "parse_status": "pending", "parse_error": None}
+    if job["parse_status"] == "skipped":  # its note said the app couldn't open the ad: you have now given it the text
+        change["notes"] = None
+    db.update("jobs", job_id, change)
     tasks.enqueue("parse_job", {"job_id": job_id, "use_text": True}, ref=f"job:{job_id}")
     return go(f"/jobs/{job_id}", msg="Reading the pasted text…")
 
@@ -728,6 +782,7 @@ def application(request: Request, app_id: int, tab: str = "", round: str = "",  
                   event_labels=tracker.EVENT_LABELS, status_labels=tracker.STATUS_LABELS,
                   badge=companies.badge(a["company_id"]), task_labels=tasks.TASK_LABELS, today=date.today().isoformat(),
                   apply_mail=emails.application(a) if tab == "send" else None,
+                  unchecked=writer.unchecked(a) if tab in ("send", "check") else 0,
                   attached=attachments.items() if tab == "send" else [],
                   followup_mail=emails.followup(a) if a["applied_at"] else None, followup_due=tracker.followup_due(a))
 
@@ -756,7 +811,7 @@ async def application_save(request: Request, app_id: int):
         tab = "cv"
         try:
             data = cvdata.clean(json.loads(f["cv_data"]))
-            cvrender.render(data, a["language"])
+            await asyncio.to_thread(cvrender.render, data, a["language"])
         except Exception as e:  # noqa: BLE001 - bad JSON or a CV that can't be typeset
             return go(f"/applications/{app_id}?tab=cv", err=f"That isn't a CV I can use, so nothing was saved: {str(e)[:160]}")
         patch.update({"cv_data": db.jdump(data), "cv": cvdata.to_markdown(data)})
@@ -771,9 +826,23 @@ async def application_save(request: Request, app_id: int):
     return go(f"/applications/{app_id}?tab={tab}", msg="Saved. Run the fact check again when you're done editing.")
 
 
+SENT_NOTE = ("This application has been sent, so its letter and CV stay as they went out: they are what the employer "
+             "has, and what the interview notes build on. Sent by mistake? Remove its events on the Timeline first.")
+
+
+def _as_sent(app_id: int) -> RedirectResponse | None:
+    """A model doesn't rewrite an application that has been sent (2026-12-11: Start over on a sent application
+    replaced the letter the employer got, and when its ad was gone, put it back among the drafts, where it could be
+    deleted with its replies). Your own edits under Letter and CV still save. None when it hasn't been sent."""
+    a = need(db.q1("SELECT status FROM applications WHERE id = ?", (app_id,)))
+    return go(f"/applications/{app_id}", err=SENT_NOTE) if tracker.kept(a["status"]) else None
+
+
 @app.post("/applications/{app_id}/revise")
 async def application_revise(request: Request, app_id: int):
     f = await form(request)
+    if sent := _as_sent(app_id):
+        return sent
     instructions = f.get("instructions", "")
     part = f.get("part", "letter")
     if not instructions:
@@ -787,7 +856,8 @@ async def application_revise(request: Request, app_id: int):
 @app.post("/applications/{app_id}/cv-reset")
 def application_cv_reset(app_id: int):
     """The CV back to your base CV, word for word: a fallback when the tailoring went wrong."""
-    need(db.q1("SELECT id FROM applications WHERE id = ?", (app_id,)))
+    if sent := _as_sent(app_id):
+        return sent
     result = writer.reset_cv(app_id)
     if not result:
         return go(f"/applications/{app_id}?tab=cv", err="You have no base CV yet. Add one under Profile → Your CV.")
@@ -810,7 +880,9 @@ async def application_cv_colour(request: Request, app_id: int):
         return go(back, err="This CV is kept as text, so it has no colour of its own.")
     choice, msg = f.get("choice"), ""
     if choice == "company":
-        found = brand.company_colour(jobs.get(a["job_id"]), refresh=True)
+        # In a thread: it reads the employer's website (several requests, a pause between each), and done here it
+        # held up every other page and the background work for those seconds.
+        found = await asyncio.to_thread(brand.company_colour, jobs.get(a["job_id"]), refresh=True)
         if not found["colour"]:
             where = f" on {found['website']}" if found["website"] else " (no website for it was found in the ad)"
             return go(back, err=f"Couldn't find {a.get('company_name') or 'the employer'}'s colour{where}. Pick one instead.")
@@ -834,6 +906,8 @@ async def application_cv_colour(request: Request, app_id: int):
 async def application_voice_revise(request: Request, app_id: int):
     """The sentences you ticked on the Voice tab, rewritten the plainer way the voice read suggested."""
     f = await form(request)
+    if sent := _as_sent(app_id):
+        return sent
     a = need(db.q1("SELECT * FROM applications WHERE id = ?", (app_id,)))
     read = voice.read_notes(a)
     chosen = [n for n in (read or {}).get("notes") or [] if f.get(f"use_{n['n']}")]
@@ -871,7 +945,8 @@ async def application_answers(request: Request, app_id: int):
     """Your answers to the review screen's questions: what you confirmed is suggested for your career database (it
     waits for your approval there), and the draft is revised to match."""
     f = await form(request)
-    a = need(tracker.app_with_job(app_id))
+    a = need(tracker.app_with_job(app_id))  # also after sending: the answers still go to Pending changes, and
+    # writer.revise leaves the letter that went out alone
     answers = {q["id"]: {"verdict": f.get(f"v_{q['id']}") or "", "text": f.get(f"t_{q['id']}") or ""} for q in review.questions(a)}
     result = review.apply_answers(a, answers, chosen_model(f))
     if not (result["placing"] or result["confirmed"] or result["revised"]):
@@ -892,6 +967,8 @@ async def application_answers(request: Request, app_id: int):
 @app.post("/applications/{app_id}/redraft")
 async def application_redraft(request: Request, app_id: int):
     f = await form(request)
+    if sent := _as_sent(app_id):
+        return sent
     if f.get("instructions") is not None:
         db.update("applications", app_id, {"instructions": f.get("instructions") or None})
     part = f.get("part") if f.get("part") in ("letter", "cv") else "both"
@@ -955,7 +1032,8 @@ def application_cv_page(app_id: int, page: int):
 @app.post("/cv/base")
 async def cv_base_build(request: Request):
     f = await form(request)
-    doc = need(db.q1("SELECT id FROM documents WHERE id = ? AND kind = 'cv'", (int(f.get("doc_id") or 0),)))
+    doc_id = f.get("doc_id") or ""
+    doc = need(db.q1("SELECT id FROM documents WHERE id = ? AND kind = 'cv'", (int(doc_id) if doc_id.isdigit() else 0,)))
     tasks.enqueue("build_cv_base", {"doc_id": doc["id"], **chosen_model(f)}, ref="cv-base", dedupe=False)
     return go("/profile?tab=cv", msg="Reading that CV. It becomes your base when it's done.")
 
@@ -973,7 +1051,7 @@ async def cv_base_save(request: Request, base_id: int):
     need(db.q1("SELECT id FROM cv_bases WHERE id = ?", (base_id,)))
     try:
         data = cvdata.clean(json.loads(f.get("data") or ""))
-        cvrender.render(data)
+        await asyncio.to_thread(cvrender.render, data)  # typesetting takes a second: not while other pages wait
     except Exception as e:  # noqa: BLE001
         return go(f"/profile?tab=cv&base={base_id}", err=f"That isn't a CV I can use, so nothing was saved: {str(e)[:160]}")
     cvdata.save_base(base_id, data)
@@ -1086,7 +1164,8 @@ def cv_base_export(base_id: int, fmt: str):
 @app.post("/applications/{app_id}/status")
 async def application_status(request: Request, app_id: int):
     f = await form(request)
-    tracker.set_status(app_id, f.get("status", ""))
+    if not tracker.set_status(app_id, f.get("status", "")):
+        return go(back(request, f"/applications/{app_id}"), err=tracker.KEPT_NOTE)
     return go(back(request, f"/applications/{app_id}"), msg="Status updated.")
 
 
@@ -1114,6 +1193,7 @@ async def application_reply(request: Request, app_id: int):
 @app.post("/applications/{app_id}/event")
 async def application_event(request: Request, app_id: int):
     f = await form(request)
+    need(db.q1("SELECT id FROM applications WHERE id = ?", (app_id,)))
     type_ = f.get("type", "note")
     if type_ not in tracker.EVENT_LABELS:
         return go(f"/applications/{app_id}?tab=timeline", err="Unknown event type.")
@@ -1213,6 +1293,7 @@ async def application_followup(request: Request, app_id: int):
 
 @app.post("/applications/{app_id}/followup-sent")
 def application_followup_sent(request: Request, app_id: int):
+    need(db.q1("SELECT id FROM applications WHERE id = ?", (app_id,)))
     tracker.add_event(app_id, "followup_sent", summary="Follow-up sent")
     return go(f"/applications/{app_id}?tab=timeline", msg="Noted.")
 
@@ -1303,9 +1384,13 @@ def company_page(request: Request, company_id: int):
 @app.post("/companies/{company_id}")
 async def company_save(request: Request, company_id: int):
     f = await form(request)
+    need(db.q1("SELECT id FROM companies WHERE id = ?", (company_id,)))  # merged away while its page was open
+    website = fetch.web_url(f.get("website"))
+    if f.get("website") and not website:  # not saved as nothing: that would wipe the address it had
+        return go(f"/companies/{company_id}", err="That website isn't a web address (like https://example.dk), so nothing was saved.")
     rating = f.get("user_rating")
     db.update("companies", company_id, {
-        "website": f.get("website") or None, "notes": f.get("notes") or None,
+        "website": website, "notes": f.get("notes") or None,
         "user_rating": int(rating) if rating and rating.isdigit() else None,
         "blocked": 1 if f.get("blocked") else 0,
     })
@@ -1504,7 +1589,8 @@ async def documents_import(request: Request):
     except ingest.ImportErrorUser as e:
         return go("/profile?tab=documents", err=str(e))
     except PermissionError:
-        return go("/profile?tab=documents", err="macOS didn't allow reading that folder. Give your Terminal app Full Disk Access, or use the upload button.")
+        return go("/profile?tab=documents", err="The app wasn't allowed to read that folder. Use the upload button, or let the "
+                                                "user the app runs as read it (on a Mac: give your Terminal app Full Disk Access).")
     for doc_id in ingest.cv_first(result["imported"]):
         tasks.enqueue("analyze_document", {"doc_id": doc_id}, ref=f"doc:{doc_id}")
     if result["imported"]:
@@ -1838,11 +1924,12 @@ async def settings_hold(request: Request):
     f = await form(request)
     hold = f.get("on") == "1"
     settings.update("automation", {"on_hold": hold})
+    nxt = local_path(f.get("next"), "/")
     if hold:
-        return go(f.get("next") or "/", msg="Automatic work is on hold. Nothing starts on its own until you resume.")
+        return go(nxt, msg="Automatic work is on hold. Nothing starts on its own until you resume.")
     tasks.catch_up()
     tasks.queue_due()
-    return go(f.get("next") or "/", msg="Automatic work is running again.")
+    return go(nxt, msg="Automatic work is running again.")
 
 
 @app.post("/settings/writing")
@@ -1968,11 +2055,19 @@ def collect_take_without_page(request: Request):
 async def collect_take(request: Request):
     """The bookmark posts the page you're on here, from the job site's own tab. It's the one address other sites
     may post to (see local_guard), so it takes nothing without the bookmark's key."""
+    # Anyone on the network can post here, so nothing is read before its size is known: the bookmark sends one
+    # ordinary form, with its length. Without this the whole post was taken in before the key was looked at.
+    declared = request.headers.get("content-length") or ""
+    ordinary = (request.headers.get("content-type") or "").lower().startswith("application/x-www-form-urlencoded")
+    if not ordinary or not declared.isdigit() or int(declared) > collect.MAX_POST:
+        return _bare_page("That page is too large to take, or it didn't arrive the way the Collect jobs bookmark "
+                          "sends it. Go back to the job site and click the bookmark again.", status_code=413)
     # A long results page is several MB, past the 1 MB a form field may be by default; collect.receive has the limit.
     f = await request.form(max_part_size=collect.MAX_POST)
     if not collect.token_ok(f.get("token") if isinstance(f.get("token"), str) else None):
         return _bare_page("This bookmark is out of date. Remove it, and drag the Collect jobs button from Settings → "
                           "Job sources to your Favourites bar again.", status_code=403)
+    tasks.seen()  # your own bookmark: you're here, so the queue may screen what it brought
     html, page_url = f.get("html"), f.get("url")
     try:
         if not isinstance(html, str) or not isinstance(page_url, str):
