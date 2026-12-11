@@ -712,6 +712,11 @@ DISMISSED_DAYS = 90  # a job you said is not for you hides its copies, and its r
 # (2026-12-11: Nine United's Digitalization Consultant came back from Jobindex 27 days after the copy you had applied
 # to and had an interview for, so the three weeks a repeat counts for had passed).
 _YOURS = "(status IN ('dismissed', 'shortlisted') OR id IN (SELECT job_id FROM applications))"
+# The three weeks also count from when the ad check last saw a copy up on its site: next to a first copy that's still
+# up, a re-post is the same job twice, however long ago the first was found (2026-12-11: Twoday's AI Engineer, Nine
+# United's D365 F&O Consultant and AU's ESDH consultant were each in the list twice, both copies up). Once the first
+# copy is found gone, a re-post is shown again. The ad check looks at a job together with its copies.
+_RECENT = "(created_at >= ? OR (gone_at IS NULL AND checked_at >= ? AND check_note LIKE 'up on%'))"
 _NO_COMPANY = {"", "unknown", "ukendt", "confidential", "fortrolig"}
 _PLACE_NOISE = {"denmark", "danmark", "hybrid", "remote", "region", "kommune", "omegn", "area", "hele", "landet",
                 "landsdaekkende", "landsdækkende", "and", "og", "eller", "the", "office", "kontor"}
@@ -847,12 +852,13 @@ def same_place(a: str | None, b: str | None) -> bool:
 
 def _copies(company: str | None, title: str | None, exclude_id: int | None = None,
             with_yours: bool = False) -> list[dict]:
-    """Same company and title, from the last three weeks; with `with_yours`, also the jobs you said are not for
-    you, shortlisted or applied to from the last three months."""
+    """Same company and title, found or seen up in the last three weeks; with `with_yours`, also the jobs you said
+    are not for you, shortlisted or applied to from the last three months."""
     yours = f"OR ({_YOURS} AND created_at >= ?)" if with_yours else ""
-    params = (db.days_ago(REPEAT_DAYS),) + ((db.days_ago(DISMISSED_DAYS),) if with_yours else ())
+    since = db.days_ago(REPEAT_DAYS)
+    params = (since, since) + ((db.days_ago(DISMISSED_DAYS),) if with_yours else ())
     rows = db.q("SELECT id, title, company_name, location, status, parse_status, source_id, link_locked, keep, "
-                f"created_at, gone_at FROM jobs WHERE duplicate_of IS NULL AND ((status != 'dismissed' AND created_at >= ?) "
+                f"created_at, gone_at FROM jobs WHERE duplicate_of IS NULL AND ((status != 'dismissed' AND {_RECENT}) "
                 f"{yours}) AND title IS NOT NULL AND company_name IS NOT NULL ORDER BY id", params)
     return [r for r in rows if r["id"] != exclude_id and same_name(company, title, r["company_name"], r["title"])]
 
@@ -866,8 +872,8 @@ def _other_place(a_source: int | None, a_locked: bool, b_source: int | None, b_l
 
 def find_same_job(company: str | None, title: str | None, location: str | None = None, readable: bool = True,
                   job_id: int | None = None, source_id: int | None = None) -> dict | None:
-    """The copy of this job that's already here: same company and title from another source in the last three
-    weeks, in the same place when both say where; one you said is not for you, shortlisted or applied to counts for
+    """The copy of this job that's already here: same company and title from another source, found or seen up in
+    the last three weeks, in the same place when both say where; one you said is not for you, shortlisted or applied to counts for
     three months. A copy whose link the app may not open never stands in for one it can read, except one you said
     is not for you: that hides every copy. For a job being read (`job_id`), only copies already read or found
     before it count."""
@@ -990,19 +996,19 @@ def _set_aside_copies(root: dict, copies: list[dict], days: int = REPEAT_DAYS) -
 
 
 def find_duplicate(job_id: int, title: str | None, description: str | None) -> dict | None:
-    """An earlier job with the same title and almost the same ad text: from the last 30 days, or the last three
-    months when you said it's not for you, shortlisted it or applied to it. A job set aside or gone is passed over:
-    it hides nothing (confirm_repeat), and a live copy behind it may (2026-11-28: two live copies of a gone ad both
-    came back)."""
+    """An earlier job with the same title and almost the same ad text: found or seen up in the last 30 days, or
+    from the last three months when you said it's not for you, shortlisted it or applied to it. A job set aside or
+    gone is passed over: it hides nothing (confirm_repeat), and a live copy behind it may (2026-11-28: two live
+    copies of a gone ad both came back)."""
     key = title_key(title)
     if not key:
         return None
     for other in db.q("SELECT id, title, company_name, description, status, source_id FROM jobs WHERE id < ? "
-                      "AND ((status NOT IN ('dismissed', 'filtered') AND gone_at IS NULL AND created_at >= ?) "
+                      f"AND ((status NOT IN ('dismissed', 'filtered') AND gone_at IS NULL AND {_RECENT}) "
                       f"OR ({_YOURS} AND (status = 'dismissed' OR (status != 'filtered' AND gone_at IS NULL)) "
                       "AND created_at >= ?)) "
                       "AND title IS NOT NULL AND description IS NOT NULL ORDER BY status = 'dismissed' DESC, id",
-                      (job_id, db.days_ago(30), db.days_ago(DISMISSED_DAYS))):
+                      (job_id, db.days_ago(30), db.days_ago(30), db.days_ago(DISMISSED_DAYS))):
         if title_key(other["title"]) == key and same_ad_text(description, other["description"]):
             return other
     return None
@@ -1035,18 +1041,19 @@ def _title_close(a: str | None, b: str | None) -> bool:
 
 def close_ads(job_id: int, title: str | None, company: str | None, location: str | None,
               description: str | None) -> list[dict]:
-    """Earlier ads that may be this one: read, in the same place, from the last three weeks (three months for one
-    you said is not for you, shortlisted or applied to), with the same company and a close title, or most of the
-    text in common. Closest first. Jobs filtered out or already set aside never stand in for one."""
+    """Earlier ads that may be this one: read, in the same place, found or seen up in the last three weeks (from
+    the last three months for one you said is not for you, shortlisted or applied to), with the same company and a
+    close title, or most of the text in common. Closest first. Jobs filtered out or already set aside never stand
+    in for one."""
     mine = _shingles(description)
     if not mine:
         return []
     found = []
     for r in db.q("SELECT id, title, company_name, location, source_id, status, created_at, description FROM jobs "
                   "WHERE id != ? AND duplicate_of IS NULL AND parse_status = 'parsed' AND description IS NOT NULL "
-                  "AND ((status IN ('new', 'shortlisted') AND created_at >= ?) "
+                  f"AND ((status IN ('new', 'shortlisted') AND {_RECENT}) "
                   f"OR ({_YOURS} AND status != 'filtered' AND created_at >= ?))",
-                  (job_id, db.days_ago(REPEAT_DAYS), db.days_ago(DISMISSED_DAYS))):
+                  (job_id, db.days_ago(REPEAT_DAYS), db.days_ago(REPEAT_DAYS), db.days_ago(DISMISSED_DAYS))):
         if not same_place(location, r["location"]):
             continue
         theirs = _shingles(r["description"])

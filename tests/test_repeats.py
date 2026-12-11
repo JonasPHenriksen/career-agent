@@ -161,6 +161,45 @@ def test_a_job_you_applied_to_hides_its_repost_on_the_same_site(fake):
     assert _job("https://jobindex.example/2")["duplicate_of"] == first
 
 
+def test_a_repost_next_to_a_first_copy_still_up_is_a_copy(fake):
+    """2026-12-11: three jobs were in the list twice, three to four weeks apart, both copies still up. A first copy
+    counts past three weeks while the ad check still sees it up; once it's found gone, a re-post is shown."""
+    a, b = _source("jobbank"), _source("jobindex")
+    sources._screen_and_store([_item("https://jobbank.example/1")], a)
+    first = _job("https://jobbank.example/1")
+    db.ex("UPDATE jobs SET created_at = ? WHERE id = ?", (db.days_ago(27), first["id"]))
+    sources._screen_and_store([_item("https://jobindex.example/2")], b)
+    assert _job("https://jobindex.example/2")["duplicate_of"] is None, "not seen up lately: a re-post"
+    db.update("jobs", first["id"], {"checked_at": db.days_ago(25), "check_note": "up on jobbank.dk"})
+    sources._screen_and_store([_item("https://jobindex.example/3")], b)
+    assert _job("https://jobindex.example/3")["duplicate_of"] is None, "last seen up more than three weeks ago"
+    db.update("jobs", first["id"], {"checked_at": db.days_ago(5), "check_note": "couldn't tell from jobbank.dk"})
+    sources._screen_and_store([_item("https://jobindex.example/4")], b)
+    assert _job("https://jobindex.example/4")["duplicate_of"] is None, "a look that couldn't tell isn't seen up"
+    db.update("jobs", first["id"], {"checked_at": db.days_ago(5), "check_note": "up on jobbank.dk (opened in a browser)"})
+    sources._screen_and_store([_item("https://jobindex.example/5")], b)
+    assert _job("https://jobindex.example/5")["duplicate_of"] == first["id"]
+    db.update("jobs", first["id"], {"checked_at": db.days_ago(1), "check_note": "jobbank.dk says the ad has expired",
+                                    "gone_at": db.days_ago(1)})
+    sources._screen_and_store([_item("https://jobindex.example/6")], b)
+    assert _job("https://jobindex.example/6")["duplicate_of"] is None, "the first copy has gone: a re-post"
+
+
+def test_a_repost_on_the_same_site_next_to_a_first_copy_still_up(fake):
+    a = _source("jobindex")
+    first = db.insert("jobs", {"url": "https://jobindex.example/1", "source_id": a, "title": "Product Owner",
+                               "company_name": "FinPay A/S", "location": "København", "status": "new",
+                               "parse_status": "parsed", "description": JOB_TEXT, "created_at": db.days_ago(40),
+                               "checked_at": db.days_ago(2), "check_note": "up on jobindex.dk"})
+    sources._screen_and_store([_item("https://jobindex.example/2", location="København")], a)
+    second = _job("https://jobindex.example/2")
+    assert second["duplicate_of"] is None, "one site's two ads with one title may be two jobs: the text decides"
+    assert [r["id"] for r in jobs.close_ads(second["id"], "Product Owner", "FinPay A/S", "København", JOB_TEXT)] == [first]
+    db.update("jobs", second["id"], {"description": JOB_TEXT})
+    assert jobs.parse(second["id"], use_text=True)["skipped"] == "duplicate"
+    assert _job("https://jobindex.example/2")["duplicate_of"] == first
+
+
 def test_a_dismissed_locked_copy_hides_a_readable_one(fake):
     mail, feed = _source("collected"), _source("feed")
     sources._screen_and_store([_item("https://track.example/c?x=1", readable=False)], mail)
