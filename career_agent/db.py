@@ -210,6 +210,7 @@ CREATE TABLE IF NOT EXISTS fact_suggestions (
   id           INTEGER PRIMARY KEY,
   action       TEXT NOT NULL,                    -- new | edit | merge
   status       TEXT NOT NULL DEFAULT 'pending',  -- pending | approved | refused | applied (made before you approved changes)
+                                                 -- | repeat (said what another one you decided said; closed with it)
   title        TEXT NOT NULL,                    -- the fact it is about, as you'd recognise it
   category     TEXT,
   fact_id      INTEGER,                          -- edit: the fact; merge: the fact that stays

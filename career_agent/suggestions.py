@@ -7,6 +7,10 @@ it in, marked as checked by you; a refused suggestion isn't made again. What you
 
 Changes the app made by itself before suggestions existed are listed the same way ("already in"), so you can keep
 or undo each one.
+
+An addition to a fact is suggested once: another wording of it (two answers in one review that say the same thing)
+isn't suggested beside it, and one already waiting is closed with the one you decide, so approving one doesn't leave
+its twin behind, marked as changed since.
 """
 from __future__ import annotations
 
@@ -19,6 +23,10 @@ LABELS = {"title": "Title", "organization": "Organisation", "location": "Place",
           "end_date": "To", "detail": "Details", "evidence": "Evidence", "category": "Type", "tags": "Tags",
           "area": "Area", "depth": "How well you know it", "document_id": "Source document"}
 OPEN = ("pending", "applied")  # waiting for you: suggested, or already in and waiting to be kept or undone
+# Two wordings of one addition share most of their words; additions that say something else about the same fact share
+# far fewer. Measured on the career database in December 2026: wordings of one answer 80-84%, different additions to
+# the same fact 40% at most.
+SAME_WORDS = 0.7
 
 
 class Problem(ValueError):
@@ -47,6 +55,19 @@ def added_text(before: str | None, after: str | None) -> str:
 
 def _with_added(current: str | None, adds: str) -> str:
     return " ".join(x for x in ((current or "").strip(), adds.strip()) if x)
+
+
+def _words(text: str | None) -> set[str]:
+    from .retrieval import tokens
+
+    return set(tokens(text))
+
+
+def says_the_same(adds: str | None, *others: str | None) -> bool:
+    """Whether the addition `adds` says nothing one of `others` doesn't: most of its words (roughly stemmed, filler
+    words left out) are in it."""
+    mine = _words(adds)
+    return bool(mine) and any(len(mine & _words(o)) >= SAME_WORDS * len(mine) for o in others if o)
 
 
 def _row(s: dict) -> dict:
@@ -102,7 +123,8 @@ def update_waiting(sid: int, patch: dict) -> None:
 def suggest_edit(fact: dict, changes: dict, why: str, origin: str, ref: str | None = None,
                  document_id: int | None = None) -> int | None:
     """A change to a fact in your database, for you to approve. Only fields that really change count; None when
-    nothing does, or the same change is already waiting or was refused."""
+    nothing does, the same change is already waiting or was refused, or it adds to the details what another
+    suggestion for the fact already added in other words (waiting, or decided by you)."""
     changes = {k: v for k, v in changes.items()
                if (k in FIELDS or k == "document_id") and not _same(fact.get(k), v)}
     if not changes:
@@ -112,6 +134,9 @@ def suggest_edit(fact: dict, changes: dict, why: str, origin: str, ref: str | No
         if (db.jload(s["data"], {}) or {}) == changes:
             return None
     adds = added_text(fact.get("detail"), changes["detail"]) if set(changes) == {"detail"} else ""
+    if adds and any(says_the_same(adds, s["adds"]) for s in db.q(
+            "SELECT adds FROM fact_suggestions WHERE action = 'edit' AND fact_id = ? AND adds IS NOT NULL", (fact["id"],))):
+        return None
     return db.insert("fact_suggestions", {
         "action": "edit", "status": "pending", "title": fact["title"][:300], "category": fact.get("category"),
         "fact_id": fact["id"], "data": db.jdump(changes), "before": db.jdump({k: fact.get(k) for k in changes}),
@@ -168,11 +193,12 @@ def approve(sid: int, edited: dict | None = None) -> dict:
         raise Problem("That suggestion is gone.")
     if s["status"] == "applied":  # already in: approving it keeps it
         db.update("fact_suggestions", sid, {"status": "approved", "decided_at": db.now()})
-        return {"fact_id": s["fact_id"], "said": f"Kept: “{s['title']}”."}
+        return {"fact_id": s["fact_id"], "said": f"Kept: “{s['title']}”." + _also(_close_repeats(s))}
     if s["status"] != "pending":
         raise Problem("That suggestion was already decided.")
     mine = _edited(edited)
     now = db.now()
+    put_in = ""  # what an edit adds to the details as it goes in: your own words, when you edited it first
     if s["action"] == "new":
         row = {k: v for k, v in {**s["data"], **mine}.items() if k in FIELDS}
         if _blank(row.get("title")):
@@ -197,6 +223,7 @@ def approve(sid: int, edited: dict | None = None) -> dict:
                 patch["detail"] = _with_added(fact.get("detail"), s["adds"])  # the fact changed since: add to it as it is now
         if patch.get("document_id") and not db.q1("SELECT 1 FROM documents WHERE id = ?", (patch["document_id"],)):
             patch.pop("document_id")
+        put_in = added_text(fact.get("detail"), patch["detail"]) if "detail" in patch else ""
         db.update("facts", fact["id"], {**patch, "verified": 1, "updated_at": now})
         fid, said = fact["id"], f"Changed in your career database: “{fact['title']}”."
     elif s["action"] == "merge":
@@ -215,7 +242,50 @@ def approve(sid: int, edited: dict | None = None) -> dict:
         raise Problem("Unknown kind of suggestion.")
     db.update("fact_suggestions", sid, {"status": "approved", "decided_at": now,
                                         **({"data": db.jdump({**s["data"], **mine})} if mine else {})})
-    return {"fact_id": fid, "said": said}
+    return {"fact_id": fid, "said": said + _also(_close_repeats(s, put_in))}
+
+
+def _close_repeats(s: dict, *put_in: str | None) -> int:
+    """Waiting additions to the same fact that say what `s` adds, or what you put in instead when you edited it: your
+    decision on `s` settles them too, so none comes back to be decided again. Returns how many were closed."""
+    said = [t for t in (s.get("adds"), *put_in) if t]
+    if s["action"] != "edit" or not s.get("fact_id") or not said:
+        return 0
+    n = 0
+    for o in db.q("SELECT id, adds FROM fact_suggestions WHERE action = 'edit' AND fact_id = ? AND id <> ? "
+                  "AND status = 'pending' AND adds IS NOT NULL", (s["fact_id"], s["id"])):
+        if says_the_same(o["adds"], *said):
+            db.update("fact_suggestions", o["id"], {"status": "repeat", "decided_at": db.now()})
+            n += 1
+    return n
+
+
+def _also(closed: int) -> str:
+    if not closed:
+        return ""
+    return (" The other suggestion that said the same is closed with it." if closed == 1
+            else f" The {closed} other suggestions that said the same are closed with it.")
+
+
+def close_old_repeats() -> int:
+    """Once: additions still waiting that say what you already approved or refused for the same fact (two wordings of
+    one answer, suggested before repeats were caught) are closed, settled by that decision. Returns how many."""
+    state = settings.get("state")
+    if state.get("old_repeats_closed"):
+        return 0
+    n = 0
+    for o in db.q("SELECT id, fact_id, adds FROM fact_suggestions WHERE action = 'edit' AND status = 'pending' "
+                  "AND adds IS NOT NULL ORDER BY id"):
+        decided = db.q("SELECT adds FROM fact_suggestions WHERE action = 'edit' AND fact_id = ? AND adds IS NOT NULL "
+                       "AND status IN ('approved', 'refused')", (o["fact_id"],))
+        if any(says_the_same(o["adds"], d["adds"]) for d in decided):
+            from . import history
+
+            with history.op("Closed a suggested change that repeats one you decided"):
+                db.update("fact_suggestions", o["id"], {"status": "repeat", "decided_at": db.now()})
+            n += 1
+    settings.update("state", {"old_repeats_closed": True})
+    return n
 
 
 def refuse(sid: int) -> dict:
@@ -231,17 +301,20 @@ def refuse(sid: int) -> dict:
                 raise Problem(f"“{fact['title']}” has been changed since, so it can't simply be put back. Edit it by hand.")
             db.update("facts", fact["id"], {**(s["before"] or {}), "updated_at": db.now()})
         db.update("fact_suggestions", sid, {"status": "refused", "decided_at": db.now()})
-        return {"fact_id": s["fact_id"], "said": f"Put back as it was: “{s['title']}”."}
+        return {"fact_id": s["fact_id"], "said": f"Put back as it was: “{s['title']}”." + _also(_close_repeats(s))}
     if s["status"] != "pending":
         raise Problem("That suggestion was already decided.")
     db.update("fact_suggestions", sid, {"status": "refused", "decided_at": db.now()})
-    return {"fact_id": s["fact_id"], "said": f"Left out: “{s['title']}”. It won't be suggested again."}
+    return {"fact_id": s["fact_id"], "said": f"Left out: “{s['title']}”. It won't be suggested again."
+                                             + _also(_close_repeats(s))}
 
 
 def decide_all(document_id: int, approve_them: bool) -> tuple[int, list[str]]:
     """Approve or refuse everything a document's reading suggested. Returns (how many, problems)."""
     done, problems = 0, []
     for s in db.q("SELECT id FROM fact_suggestions WHERE document_id = ? AND status = 'pending' ORDER BY id", (document_id,)):
+        if (get(s["id"]) or {}).get("status") != "pending":
+            continue  # closed with an earlier one that said the same
         try:
             (approve if approve_them else refuse)(s["id"])
             done += 1
@@ -256,6 +329,7 @@ def decide_all(document_id: int, approve_them: bool) -> tuple[int, list[str]]:
 
 def count() -> int:
     listed_before()
+    close_old_repeats()
     return db.scalar("SELECT COUNT(*) FROM fact_suggestions WHERE status IN ('pending', 'applied')") or 0
 
 
@@ -300,6 +374,7 @@ def _value(k: str, v) -> str:
 def waiting() -> list[dict]:
     """What waits for you, ready to show: already-made changes first, then the suggestions, oldest first."""
     listed_before()
+    close_old_repeats()
     rows = db.q("SELECT * FROM fact_suggestions WHERE status IN ('pending', 'applied') "
                 "ORDER BY status = 'applied' DESC, COALESCE(document_id, 0), id")
     docs = {d["id"]: d for d in db.q("SELECT id, title, filename FROM documents")}

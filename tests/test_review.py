@@ -194,6 +194,54 @@ def test_answers_suggest_an_addition_to_the_fact_they_belong_to_and_leave_out_wh
     assert review.place(items[3:], "the application for Product Owner")["new"] == [], "a refused fact isn't suggested again"
 
 
+def test_an_addition_said_twice_is_decided_once(fake):
+    """Two answers in one review that say the same thing about a fact: approving one (edited first) used to leave the
+    other waiting, now marked as changed since, so the same suggestion seemed to come back."""
+    from career_agent import settings, suggestions
+
+    _draft()
+    po = db.q1("SELECT * FROM facts WHERE title = 'Product Owner'")
+    first = "Most of the work has been getting data out of the system into invoices, delivery notes and freight bookings."
+    second = "Most of the work has been getting data out of the ERP system into invoices, delivery notes and freight bookings, alongside integrations."
+    other = "Led the move of the payment backlog to Jira and ran the weekly planning with the business."
+
+    def suggest(adds):
+        return suggestions.suggest_edit(po, {"detail": f"{po['detail']} {adds}"}, "From your answer.", "answers", ref="app:1")
+
+    def legacy(adds):  # a twin suggested before repeats were caught
+        return db.insert("fact_suggestions", {
+            "action": "edit", "status": "pending", "title": po["title"], "category": po["category"], "fact_id": po["id"],
+            "data": db.jdump({"detail": f"{po['detail']} {adds}"}), "before": db.jdump({"detail": po["detail"]}),
+            "adds": adds, "why": "From your answer.", "origin": "answers", "ref": "app:1", "created_at": db.now()})
+
+    a = suggest(first)
+    assert a and suggest(second) is None, "another wording of a waiting addition isn't suggested"
+    b = suggest(other)
+    assert b, "an addition that says something else about the fact is"
+    twin = legacy(second)
+
+    c = TestClient(app)
+    edited = f"{po['detail']} Most of the work has been getting data out of the system and into business documents."
+    r = c.post(f"/suggestions/{a}/approve", follow_redirects=False,
+               data={"edited": "1", "title": po["title"], "category": po["category"], "detail": edited})
+    assert "said+the+same+is+closed" in r.headers["location"]
+    assert db.q1("SELECT detail FROM facts WHERE id = ?", (po["id"],))["detail"] == edited
+    assert suggestions.get(twin)["status"] == "repeat", "the twin is closed with the one you approved"
+    assert suggestions.get(b)["status"] == "pending", "a different addition still waits"
+    page = c.get("/profile?tab=facts").text
+    assert "alongside integrations" not in page and "payment backlog" in page
+    assert suggest(second) is None, "nor suggested again once you decided it"
+
+    # Refusing one closes its twin too
+    twin_b = legacy("Led the move of the payment backlog to Jira, and ran weekly planning with the business side.")
+    assert "said the same" in suggestions.refuse(b)["said"] and suggestions.get(twin_b)["status"] == "repeat"
+
+    # A twin already waiting beside one you decided before this fix is closed once, when the list is next shown
+    old = legacy(second)
+    settings.update("state", {"old_repeats_closed": False})
+    assert suggestions.count() == 0 and suggestions.get(old)["status"] == "repeat"
+
+
 def test_document_reading_and_tidy_up_suggest_and_wait_for_you(fake):
     from career_agent import ingest, profile, suggestions
 
