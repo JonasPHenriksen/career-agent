@@ -422,6 +422,7 @@ uv run python -m career_agent --port 8765 --data ./data --no-browser
 | `career_agent/collect.py`, `collect_bookmark.js` | Jobs collected from a search you have open (the bookmark) |
 | `career_agent/adcheck.py` | Whether an ad is still up, and the second look at jobs that dropped out of sight |
 | `career_agent/places.py`, `rank.py`, `jobkinds.py` | Distance from home, the rank (see `docs/reliability-and-ranking.md`), kinds of job you've switched off |
+| `docs/left-as-it-is.md` | What the final review knew about and chose not to change, and why |
 | `career_agent/health.py` | Data checks: the rule checks, the weekly ad-reading check and proof |
 | `career_agent/openapps.py`, `brand.py` | Open applications to employers near you; an employer's colour for its CV |
 | `career_agent/suggestions.py`, `review.py`, `compare.py` | Pending changes to the career database, the review screen, what a revision changed |

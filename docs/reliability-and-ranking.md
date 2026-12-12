@@ -44,6 +44,9 @@ What watches for problems:
 The user's part: run the bookmark collection weekly, do the source review when it comes up, and open the ad before
 applying (ten seconds). When a check finds a new kind of mistake, it becomes a new rule check.
 
+What the final review (December 2026) knew about and chose not to change, with the reason for each, is in
+[left-as-it-is.md](left-as-it-is.md).
+
 ## The internet is closing to bots
 
 More sites block robots and AI crawlers, put pages behind logins, and detect automated browsers. Job ads are a
