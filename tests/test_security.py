@@ -189,8 +189,8 @@ def test_the_plain_fetch_never_asks_a_private_address_not_even_when_sent_on(monk
         asked.append(url)
         return Resp(url, 302, "http://127.0.0.1:8765/settings/backup") if "redirect" in url else Resp(url)
 
-    monkeypatch.setattr(fetch.httpx2, "get", get)
-    monkeypatch.setattr(fetch.httpx2, "post", lambda url, **k: asked.append(url) or Resp(url))
+    monkeypatch.setattr(fetch, "_get",get)
+    monkeypatch.setattr(fetch, "_post", lambda url, **k: asked.append(url) or Resp(url))
     for url in ("http://127.0.0.1:8765/api/queue", "http://192.168.0.147:8090/"):
         with pytest.raises(fetch.FetchError, match="private network"):
             fetch.get(url)
@@ -268,7 +268,7 @@ def test_a_site_whose_rules_cant_be_read_just_now_is_not_read(monkeypatch):
 
     answers = {"failing.example": 503, "slow.example": 429, "none.example": 404, "ok.example": 200}
     asked = []
-    monkeypatch.setattr(fetch.httpx2, "get", lambda url, **k: asked.append(url) or Resp(url, answers[url.split("/")[2]]))
+    monkeypatch.setattr(fetch, "_get",lambda url, **k: asked.append(url) or Resp(url, answers[url.split("/")[2]]))
     monkeypatch.setattr(fetch.time, "sleep", lambda s: None)
     monkeypatch.setattr(robots, "rules_for", _REAL_RULES_FOR)  # the real reading, not the tests' "no rules anywhere"
     robots._cache.clear()
@@ -310,10 +310,11 @@ def test_a_job_list_asked_for_with_a_post_is_never_sent_on(monkeypatch):
         status_code, headers = 307, {"location": "http://127.0.0.1:8765/settings/hold"}
 
     asked = []
-    monkeypatch.setattr(fetch.httpx2, "post", lambda url, **k: asked.append((url, k.get("follow_redirects"))) or Resp())
+    monkeypatch.setattr(fetch, "_post", lambda url, **k: asked.append(url) or Resp())
     with pytest.raises(fetch.FetchError, match="has moved"):
         fetch.post_json("https://acme.wd3.myworkdayjobs.example/wday/cxs/acme/jobs", {"limit": 20})
-    assert asked == [("https://acme.wd3.myworkdayjobs.example/wday/cxs/acme/jobs", False)]
+    # asked once; that the request itself is never sent on is shown against a real server (test_download_limit.py)
+    assert asked == ["https://acme.wd3.myworkdayjobs.example/wday/cxs/acme/jobs"]
 
 
 _REAL_RULES_FOR = robots.rules_for  # as they are before the tests' stand-ins (conftest) replace them
@@ -330,7 +331,7 @@ def test_a_site_that_keeps_saying_slow_down_is_asked_once_from_then_on(monkeypat
         status_code, headers, text, url = 429, {}, "", "https://slow.example/job/1"
 
     asked, naps = [], []
-    monkeypatch.setattr(fetch.httpx2, "get", lambda url, **k: asked.append(url) or Resp())
+    monkeypatch.setattr(fetch, "_get",lambda url, **k: asked.append(url) or Resp())
     monkeypatch.setattr(fetch.time, "sleep", naps.append)
     with pytest.raises(fetch.FetchError) as e:
         fetch.get("https://slow.example/job/1")

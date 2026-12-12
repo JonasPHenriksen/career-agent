@@ -126,19 +126,19 @@ def test_one_site_is_asked_at_its_own_pace_and_a_slow_down_is_obeyed(monkeypatch
     answers = [_Status(429, {"retry-after": "3"}), _Status(429), _Status(200)]
     monkeypatch.setattr(fetch, "SITE_GAP", 1.5)
     monkeypatch.setattr(fetch.time, "sleep", naps.append)
-    monkeypatch.setattr(fetch.httpx2, "get", lambda *a, **k: answers.pop(0))
+    monkeypatch.setattr(fetch, "_get",lambda *a, **k: answers.pop(0))
     fetch._next_free.clear()
     assert fetch.get("https://jobs.example.com/a").status_code == 200
     assert 3.0 in naps and 30 in naps, "waits as long as the site says, else 10 then 30 seconds"
     assert any(0 < n <= fetch.SITE_GAP for n in naps), "and never asks the same site faster than its gap"
 
     # Still told to slow down after two waits: a failure that is tried again later, not a blocked page.
-    monkeypatch.setattr(fetch.httpx2, "get", lambda *a, **k: _Status(429))
+    monkeypatch.setattr(fetch, "_get",lambda *a, **k: _Status(429))
     with pytest.raises(fetch.FetchError, match="slow down") as caught:
         fetch.get("https://jobs.example.com/b")
     from career_agent import tasks
     assert caught.value.later and tasks.is_transient(caught.value) and tasks.is_passing(str(caught.value))
-    monkeypatch.setattr(fetch.httpx2, "get", lambda *a, **k: _Status(403))
+    monkeypatch.setattr(fetch, "_get",lambda *a, **k: _Status(403))
     with pytest.raises(fetch.FetchError, match="blocked") as caught:
         fetch.get("https://jobs.example.com/c")
     assert not tasks.is_transient(caught.value)
@@ -151,16 +151,16 @@ def test_a_job_list_asked_for_by_post_obeys_a_slow_down_and_is_tried_again_later
     naps: list[float] = []
     answers = [_Status(429, {"retry-after": "4"}), _Status(200)]
     monkeypatch.setattr(fetch.time, "sleep", naps.append)
-    monkeypatch.setattr(fetch.httpx2, "post", lambda *a, **k: answers.pop(0))
+    monkeypatch.setattr(fetch, "_post",lambda *a, **k: answers.pop(0))
     fetch._next_free.clear()
     assert fetch.post_json("https://lego.wd103.myworkdayjobs.com/wday/cxs/lego/X/jobs", {}).status_code == 200
     assert 4.0 in naps, "waits as long as the site says"
 
-    monkeypatch.setattr(fetch.httpx2, "post", lambda *a, **k: _Status(429))
+    monkeypatch.setattr(fetch, "_post",lambda *a, **k: _Status(429))
     with pytest.raises(fetch.FetchError, match="slow down") as caught:
         fetch.post_json("https://lego.wd103.myworkdayjobs.com/wday/cxs/lego/X/jobs", {})
     assert caught.value.later and tasks.is_transient(caught.value), "the task tries again in a few minutes"
-    monkeypatch.setattr(fetch.httpx2, "post", lambda *a, **k: _Status(500))
+    monkeypatch.setattr(fetch, "_post",lambda *a, **k: _Status(500))
     with pytest.raises(fetch.FetchError, match="HTTP 500 for its job list"):
         fetch.post_json("https://lego.wd103.myworkdayjobs.com/wday/cxs/lego/X/jobs", {})
 
@@ -172,7 +172,7 @@ def test_a_workday_list_behind_a_bot_wall_waits_for_the_site_instead_of_failing(
     wall = _Status(429, {"content-type": "text/html; charset=UTF-8"})
     posts: list[str] = []
     monkeypatch.setattr(fetch.time, "sleep", lambda s: None)
-    monkeypatch.setattr(fetch.httpx2, "post", lambda url, **k: posts.append(url) or wall)
+    monkeypatch.setattr(fetch, "_post",lambda url, **k: posts.append(url) or wall)
     monkeypatch.setattr(robots, "rules_for", lambda url: robots.parse("User-agent: *\nAllow: /"))
     fetch._next_free.clear()
     sid = sources.add("LEGO", LEGO)

@@ -124,6 +124,61 @@ def _retry_after(r: httpx2.Response, default: float) -> float:
 
 MAX_REDIRECTS = 10
 
+# No answer is read without end (2026-12-12). Until then a download was read whole, however big and for however
+# long: a page that never ended would have filled the memory until the server stopped the app, and the queue would
+# then have started the same task again; a site sending a byte now and then held a worker for good. A job page, a
+# feed or a job list is a few hundred kB, and the biggest thing fetched on purpose is an employer's style sheet.
+MAX_BYTES = 25 * 1024 * 1024  # of one answer, as unpacked
+MAX_SECONDS = 120  # for one whole answer; the caller's timeout only limits each wait on the way
+_UNPACKED = {"gzip", "deflate"}  # the packings the library unpacks: about a thousand times at most, each
+
+
+def _too_big() -> FetchError:
+    return FetchError(f"The page is too big for the app to read (over {MAX_BYTES // (1024 * 1024)} MB).")
+
+
+def _send(method: str, url: str, timeout: float, headers: dict | None = None, **body) -> httpx2.Response:
+    """One request and its answer, read up to MAX_BYTES and MAX_SECONDS and then given up (a FetchError). Never sent
+    on: a redirect comes back as the answer, for the caller to judge. Every request to a site goes through here
+    (_get and _post), so nothing is downloaded without these limits.
+
+    The answer is unpacked piece by piece as it arrives and counted unpacked, so a small packed answer can't unfold
+    into a huge one unseen. One packed inside another is refused outright: that could unfold a million times
+    before the first count."""
+    started = time.monotonic()
+    with httpx2.stream(method, url, headers=headers, follow_redirects=False, timeout=timeout, **body) as r:
+        packed = [v.strip().lower() for v in r.headers.get_list("content-encoding", split_commas=True)]
+        if sum(v in _UNPACKED for v in packed) > 1:
+            raise FetchError("The site packed its answer several times over, which the app doesn't unpack.")
+        try:
+            declared = int(r.headers.get("content-length") or 0)
+        except ValueError:
+            declared = 0
+        if declared > MAX_BYTES:  # it says so itself: nothing is read
+            raise _too_big()
+        pieces, size = [], 0
+        for piece in r.iter_bytes():
+            size += len(piece)
+            if size > MAX_BYTES:
+                raise _too_big()
+            if time.monotonic() - started > MAX_SECONDS:
+                raise FetchError("The site took too long to answer (the page was still coming after "
+                                 f"{MAX_SECONDS} seconds).", connection=True)
+            pieces.append(piece)
+        # The answer as the library would have handed it over, read whole: the same status, headers and address,
+        # and the body as unpacked (so the headers that described the packed body are left out).
+        kept = [(k, v) for k, v in r.headers.multi_items()
+                if k.lower() not in ("content-encoding", "content-length", "transfer-encoding")]
+        return httpx2.Response(r.status_code, headers=kept, content=b"".join(pieces), request=r.request)
+
+
+def _get(url: str, timeout: float, headers: dict | None = None) -> httpx2.Response:
+    return _send("GET", url, timeout, headers)
+
+
+def _post(url: str, timeout: float, headers: dict | None = None, json=None) -> httpx2.Response:  # noqa: A002
+    return _send("POST", url, timeout, headers, json=json)
+
 
 def _robots_say_no(url: str) -> None:
     """Raise when the site's robots rules forbid this address (a FetchError with .robots). Raises a connection
@@ -151,7 +206,7 @@ def _request(url: str, timeout: float) -> httpx2.Response:
     for wait in ((*SLOW_DOWN_WAITS, None) if patient else (None,)):
         _pace(url)
         try:
-            r = httpx2.get(url, headers=HEADERS, follow_redirects=False, timeout=timeout)
+            r = _get(url, timeout=timeout, headers=HEADERS)
         except httpx2.TimeoutException as e:
             raise FetchError("The site took too long to answer.", connection=True) from e
         except httpx2.TransportError as e:
@@ -223,8 +278,8 @@ def post_json(url: str, payload: dict, timeout: float = 25, page: str | None = N
     for wait in (*SLOW_DOWN_WAITS, None):
         _pace(url)
         try:
-            # Not sent on: a redirect would post again wherever it points, this computer included, unasked
-            r = httpx2.post(url, json=payload, headers=headers, follow_redirects=False, timeout=timeout)
+            # Not sent on (_send): a redirect would post again wherever it points, this computer included, unasked
+            r = _post(url, timeout=timeout, headers=headers, json=payload)
         except httpx2.TimeoutException as e:
             raise FetchError("The site took too long to answer.", connection=True) from e
         except httpx2.TransportError as e:
@@ -264,10 +319,10 @@ def online(force: bool = False) -> bool:
     ok = False
     for url in _PROBES:
         try:
-            if httpx2.get(url, timeout=4, follow_redirects=False).status_code < 500:
+            if _get(url, timeout=4).status_code < 500:
                 ok = True
                 break
-        except httpx2.HTTPError:
+        except (httpx2.HTTPError, FetchError):
             continue
     _online.update(at=time.monotonic(), ok=ok)
     return ok

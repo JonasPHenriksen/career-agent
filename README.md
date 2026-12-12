@@ -345,7 +345,8 @@ exported PDFs. Settings → Your data → *Download a backup* gives you a zip. T
 `CAREER_AGENT_HOSTS`), and blocks cross-site form posts, so websites you visit can't talk to it. Its pages run no
 script but the app's own. It reads only the public internet: an address on the computer it runs on, the home
 network or a tailnet is refused, in the plain fetch and in its browser, wherever a feed, an ad or a redirect points
-(a name is judged by the address it stands for when the app asks).
+(a name is judged by the address it stands for when the app asks). No download is read without end: the plain
+fetch gives an answer up at 25 MB (counted as unpacked) or two minutes.
 
 ### Backup
 

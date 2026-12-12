@@ -15,7 +15,7 @@ class Resp:
 def test_a_closed_site_is_skipped_without_asking_and_looked_at_again_later(fake, monkeypatch):
     assert access.seed() == 3 and access.seed() == 0, "seeded once"
     asked = []
-    monkeypatch.setattr(fetch.httpx2, "get", lambda url, **k: asked.append(url) or Resp(url, "<p>ok</p>"))
+    monkeypatch.setattr(fetch, "_get",lambda url, **k: asked.append(url) or Resp(url, "<p>ok</p>"))
     try:
         fetch.get("https://dk.linkedin.com/jobs/view/123")
         raise AssertionError("a closed site must be skipped")
@@ -24,7 +24,7 @@ def test_a_closed_site_is_skipped_without_asking_and_looked_at_again_later(fake,
     assert asked == [], "not even one request"
     assert access.closed("https://twodaydenmark.teamtailor.com/jobs") is None, "robots are asked live, every time"
 
-    monkeypatch.setattr(fetch.httpx2, "get", lambda url, **k: Resp(url, "", 403))
+    monkeypatch.setattr(fetch, "_get",lambda url, **k: Resp(url, "", 403))
     try:
         fetch.get("https://blocky.example/job/1")
     except fetch.FetchError:
@@ -33,7 +33,7 @@ def test_a_closed_site_is_skipped_without_asking_and_looked_at_again_later(fake,
     assert row["reason"] == "blocked" and row["recheck_at"] > row["found_at"], "a 403 puts the site on the list"
 
     db.ex("UPDATE site_access SET recheck_at = ?", (db.days_ago(1),))
-    monkeypatch.setattr(fetch.httpx2, "get", lambda url, **k: Resp(url, "<p>Welcome</p>") if "blocky" in url else Resp(url, "", 403))
+    monkeypatch.setattr(fetch, "_get",lambda url, **k: Resp(url, "<p>Welcome</p>") if "blocky" in url else Resp(url, "", 403))
     monkeypatch.setattr(browser, "render", lambda url, **k: None)
     out = access.recheck()
     assert "blocky.example" in out["opened"], "the door opened: off the list"
@@ -185,7 +185,7 @@ def test_the_usual_ways_of_saying_there_are_no_openings_are_understood():
 
 def test_a_job_boards_results_page_is_read_as_the_browser_shows_it(fake, monkeypatch):
     db.insert("facts", {"category": "skill", "title": "Scrum", "created_at": db.now()})
-    monkeypatch.setattr(fetch.httpx2, "get", lambda url, **k: Resp(url, "<div id='app'>Indlæser…</div>"))
+    monkeypatch.setattr(fetch, "_get",lambda url, **k: Resp(url, "<div id='app'>Indlæser…</div>"))
     opened = []
     monkeypatch.setattr(browser, "render", lambda url, **k: opened.append((url, k)) or (
         url, '<a href="https://board.example/job/1">Udvikler</a><a href="https://board.example/om">Om os</a>'))
@@ -213,7 +213,7 @@ def test_every_request_asks_robots_first_redirects_included(monkeypatch):
             return r
         return Resp(url, "<p>ok</p>")
 
-    monkeypatch.setattr(fetch.httpx2, "get", get)
+    monkeypatch.setattr(fetch, "_get",get)
     for url in ("https://closed.example/job/1", "https://open.example/job/1"):
         with pytest.raises(fetch.FetchError) as e:
             fetch.get(url)
@@ -233,7 +233,7 @@ def test_an_ad_the_robots_rules_forbid_is_never_read_and_says_why(fake, monkeypa
     def never(url, **k):
         raise AssertionError(f"requested {url}")
 
-    monkeypatch.setattr(fetch.httpx2, "get", never)
+    monkeypatch.setattr(fetch, "_get",never)
     jid = db.insert("jobs", {"url": "https://closed.example/jobs/1", "title": "Udvikler", "company_name": "Havbro",
                              "description": "Kort teaser fra feedet.", "status": "new", "parse_status": "pending",
                              "created_at": db.now(), "updated_at": db.now()})

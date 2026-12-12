@@ -321,14 +321,17 @@ def no_network(monkeypatch):
 
     from career_agent import fetch
 
-    real_get = fetch.httpx2.get
+    def offline(real):
+        def ask(url, *a, **k):  # servers a test starts on this machine are fine
+            if urlparse(str(url)).hostname in ("127.0.0.1", "localhost", "::1"):
+                return real(url, *a, **k)
+            raise fetch.httpx2.ConnectError("No network in tests.")
+        return ask
 
-    def offline(url, *a, **k):  # servers a test starts on this machine are fine
-        if urlparse(str(url)).hostname in ("127.0.0.1", "localhost", "::1"):
-            return real_get(url, *a, **k)
-        raise fetch.httpx2.ConnectError("No network in tests.")
-
-    monkeypatch.setattr(fetch.httpx2, "get", offline)
+    monkeypatch.setattr(fetch.httpx2, "get", offline(fetch.httpx2.get))
+    # Every request the app sends to a site goes through these two (fetch._send, which limits what is read).
+    monkeypatch.setattr(fetch, "_get", offline(fetch._get))
+    monkeypatch.setattr(fetch, "_post", offline(fetch._post))
     # No name is looked up either: every pretend site is on the public internet (fetch.public); an address written
     # as a number is still judged for what it is.
     monkeypatch.setattr(fetch, "_resolve", lambda host: ["93.184.216.34"])
