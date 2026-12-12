@@ -311,7 +311,9 @@ whatever `CAREER_AGENT_NOTIFY_CMD` sends.
 
 It also runs on an always-on Linux server, reached from your other devices through a reverse proxy that adds
 HTTPS and a login. The app itself still listens on `127.0.0.1` only; the proxy and its login are the server's job.
-Run it as a service with `uv run --frozen python -m career_agent --no-browser` and these environment variables:
+Run it as a service with `uv run --frozen python -m career_agent --no-browser` (or the virtualenv's own
+`python -m career_agent --no-browser`, which needs to write nothing outside the data folder) and these environment
+variables:
 
 * `CAREER_AGENT_DATA`: the data folder.
 * `CAREER_AGENT_HOSTS`: the names and addresses the proxy serves it under, comma-separated (ports are ignored),
@@ -326,6 +328,17 @@ Run it as a service with `uv run --frozen python -m career_agent --no-browser` a
   it set, the app answers only requests that carry it, so nothing else on the server can go round the login by
   asking `127.0.0.1:8765` itself. `/api/queue` and `/health` stay open for health checks. Keep it out of git, in
   a file only you can read that both the proxy and the app's service take their environment from.
+* `CAREER_AGENT_CHROMIUM`: the system's own Chromium, e.g. `/usr/bin/chromium` on Debian. The app opens job pages
+  in a browser, and the Chromium that Playwright downloads never changes until Playwright does, so on a server it
+  falls behind on security fixes. The system's package gets them with the system's updates. Named here, it is the
+  only browser the app uses, with Chromium's own sandbox on: if it won't start (a new Chromium that the app's
+  Playwright can't drive, say), no page is opened in a browser and Today says so, until Playwright is moved up.
+
+An app that opens strangers' web pages on a server at home should also be fenced in by the server: no way to the
+home network, and nothing of the server user's files beyond its own code and data. That is the service's job, not
+the app's (with systemd: `IPAddressDeny`, a `TemporaryFileSystem` home with the checkout and the data folder bound
+in, `PrivatePIDs`, `NoNewPrivileges`). The app is written to run that way: it writes only to its data folder and
+to the temporary folder (Claude Code, which it starts, also needs the folder its login is kept in).
 
 It runs all day there, but with **Work only while the app is open** (the default) it uses a model and visits job
 sites only while you have it open. The data folder belongs in the server's own backups; the app keeps a consistent

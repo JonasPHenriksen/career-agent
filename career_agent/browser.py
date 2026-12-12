@@ -22,7 +22,7 @@ import re
 import threading
 from datetime import date
 
-from . import db, fetch, robots, settings
+from . import config, db, fetch, robots, settings
 from .llm import jsonutil as J
 
 log = logging.getLogger("career_agent.browser")
@@ -69,10 +69,38 @@ def _route(route) -> None:
     return route.continue_()
 
 
+def _stopped(why: str | None) -> None:
+    """Remember that the system's Chromium won't start, for Today's card of holes (health.summary), and forget it
+    once it starts again. Written only when that changes."""
+    was = settings.get("state").get("browser_stopped")
+    if why and not was:
+        log.warning("The system's Chromium (%s) won't start: %s. Pages built in the browser aren't read until it does.",
+                    config.CHROMIUM, why)
+        settings.update("state", {"browser_stopped": {"at": db.now(), "why": why}})
+    elif was and not why:
+        settings.update("state", {"browser_stopped": None})
+
+
 def _launch(p):
     """Chromium with its own sandbox on, so a page that breaks out of the renderer still isn't loose on the server
-    as the app's user (Playwright switches it off unless asked). Where the system doesn't allow the sandbox, as
-    before without it, and the log says so."""
+    as the app's user (Playwright switches it off unless asked).
+
+    Which Chromium: the system's own when CAREER_AGENT_CHROMIUM names it (config.CHROMIUM). The one Playwright
+    downloads never changes until Playwright does, and a browser that opens strangers' pages for months must get
+    its security fixes; the system's gets them with the system's updates. Named, it is the only one used, and only
+    sandboxed: when it won't start, pages aren't opened at all rather than in an unpatched or unsandboxed browser,
+    and Today says so.
+
+    Not named (a computer of your own): Playwright's, and where the system doesn't allow the sandbox, as before
+    without it, and the log says so."""
+    if config.CHROMIUM:
+        try:
+            b = p.chromium.launch(headless=True, chromium_sandbox=True, executable_path=config.CHROMIUM)
+        except Exception as e:  # noqa: BLE001 - whatever stops it: not there, no sandbox, too new for Playwright
+            _stopped(str(e).splitlines()[0][:200])
+            raise
+        _stopped(None)
+        return b
     try:
         return p.chromium.launch(headless=True, chromium_sandbox=True)
     except Exception as e:  # noqa: BLE001 - no usable sandbox here

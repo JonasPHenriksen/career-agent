@@ -288,6 +288,10 @@ def _measured(location: str, home: str, limit) -> bool:
 def summary() -> list[str]:
     """One line per problem, for Today: empty when all is well."""
     lines = [f"{len(c['items'])} × {c['label'].lower()}" for c in checks() + source_checks() if c["items"]]
+    stopped = settings.get("state").get("browser_stopped")  # browser._launch: the system's Chromium won't start
+    if stopped:
+        lines.append(f"the browser that reads pages hasn't started since {str(stopped.get('at') or '')[:10]}: "
+                     "pages built in the browser aren't read")
     last = audit_result()
     if last and last.get("open"):
         lines.append(f"weekly check: {len(last['open'])} of {last['checked']} ads read wrong")

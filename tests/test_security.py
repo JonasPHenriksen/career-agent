@@ -371,3 +371,59 @@ def test_a_claude_code_path_someone_else_could_have_written_is_not_run(tmp_path)
     assert providers.find_claude_binary(str(mine)) == str(mine)
     mine.chmod(0o777)
     assert providers.find_claude_binary(str(mine)) != str(mine), "anyone on the computer could have put it there"
+
+
+# --- The browser that opens strangers' pages keeps getting its security fixes ------------------------------------
+
+class _Chromium:
+    """Stands in for Playwright: remembers how it was asked to start a browser, and can refuse."""
+
+    def __init__(self):
+        self.asked, self.refuses = [], lambda how: False
+
+    def launch(self, **how):
+        self.asked.append(how)
+        if self.refuses(how):
+            raise RuntimeError("Executable doesn't exist at /usr/bin/chromium\nmore lines of help")
+        return "a browser"
+
+
+class _Playwright:
+    def __init__(self):
+        self.chromium = _Chromium()
+
+
+def test_on_a_server_only_the_systems_own_browser_opens_pages(fake, monkeypatch):
+    """Playwright's downloaded Chromium changes only when Playwright does; the system's gets the system's security
+    updates. Named (CAREER_AGENT_CHROMIUM), it is the only one used, and only sandboxed: when it won't start, no
+    page is opened in an unpatched or unsandboxed browser instead, and Today says so until it starts again."""
+    from career_agent import config, health
+
+    monkeypatch.setattr(config, "CHROMIUM", "/usr/bin/chromium")
+    p = _Playwright()
+    assert browser._launch(p) == "a browser"
+    assert p.chromium.asked == [{"headless": True, "chromium_sandbox": True, "executable_path": "/usr/bin/chromium"}]
+    assert not any("browser" in line for line in health.summary())
+
+    p.chromium.refuses = lambda how: True
+    with pytest.raises(RuntimeError):
+        browser._launch(p)
+    assert len(p.chromium.asked) == 2, "no second try in Playwright's own copy, and none without the sandbox"
+    assert settings.get("state")["browser_stopped"]["why"] == "Executable doesn't exist at /usr/bin/chromium"
+    assert any("browser that reads pages hasn't started" in line for line in health.summary())
+
+    p.chromium.refuses = lambda how: False
+    assert browser._launch(p) == "a browser"
+    assert not settings.get("state").get("browser_stopped")
+    assert not any("browser" in line for line in health.summary())
+
+
+def test_with_no_browser_named_playwrights_own_is_used_as_before(fake, monkeypatch):
+    from career_agent import config
+
+    monkeypatch.setattr(config, "CHROMIUM", "")
+    p = _Playwright()
+    assert browser._launch(p) == "a browser" and p.chromium.asked == [{"headless": True, "chromium_sandbox": True}]
+    p.chromium.refuses = lambda how: how.get("chromium_sandbox")  # a system that doesn't allow the sandbox
+    assert browser._launch(p) == "a browser" and p.chromium.asked[-1] == {"headless": True}
+    assert not settings.get("state").get("browser_stopped")

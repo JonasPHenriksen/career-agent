@@ -16,11 +16,12 @@ internet: a name is looked up and judged before every request (`fetch.public`, `
 that then connects, the HTTP library or Chromium, looks the name up again by itself. A site with its own name
 server, built for this, could answer "public" the first time and an address on the home network the second, and so
 have the reading browser send requests it cannot see the answers to at devices at home.
-*Why left:* closing it needs a filtering proxy between the app and the internet that connects to the very address
-it checked, for Chromium too: a new part to run and keep working. What it guards is what any page opened in an
-ordinary browser at home can already try. The app itself is not reachable that way: on a server it answers nothing
-without the login proxy's secret, and anywhere it refuses a form posted from another site.
-*Where to start:* a small forward proxy in the app's own process, given to httpx and to Chromium as their proxy.
+*Why left in the app:* closing it inside the app needs a filtering proxy between the app and the internet that
+connects to the very address it checked, for Chromium too: a new part to run and keep working.
+*Closed from outside, on the server (12 December 2026):* the service the app runs in is refused every private
+address by the kernel (systemd's `IPAddressDeny`), whatever name the address was reached under. So the trick has
+nowhere to go there. It still stands where the app runs without such a fence, on a computer of your own: there it
+guards what any page opened in an ordinary browser on that computer can already try.
 
 **The bookmark's key can be read by the job site you click it on.** The "Collect jobs" bookmark runs on the job
 site's own page and carries the key that lets it hand listings to the app.
@@ -33,6 +34,15 @@ minutes (`fetch._send`). A page opened in Chromium has time limits on every step
 loads or how much memory its scripts take.
 *Why left:* Chromium runs as its own process inside the server's 3 GB memory limit, so the laptop is safe. See "A
 task that stops the app every time it runs" below for what is still possible.
+
+**A page that takes over the browser.** The app opens pages chosen by strangers in Chromium. Three things stand
+between such a page and the server: Chromium's own sandbox, which the app always asks for; a browser that keeps
+getting its security fixes (on a server, the system's own Chromium, `CAREER_AGENT_CHROMIUM`); and the server
+fencing the whole service in (no way to the home network, none of the user's other files, its own process space).
+*What is left:* whoever got through all three would hold what the service itself must have: the career data and
+the Claude login it uses. And the service runs as the server's ordinary user.
+*Where to start:* a user of its own for the app, with its own Claude login, so that nothing it holds belongs to
+anyone else.
 
 **A robots.txt bigger than the download limit counts as no rules.** A rules file the app cannot read because the
 site is down or failing means the site is not read. One that is given up as too big (over 25 MB) is treated like a

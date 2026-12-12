@@ -42,6 +42,12 @@ EXTRA_HOSTS = _host_names(os.environ.get("CAREER_AGENT_HOSTS", ""))
 # Empty (a computer of your own, no proxy): no such check.
 PROXY_SECRET = os.environ.get("CAREER_AGENT_PROXY_SECRET", "").strip()
 
+# The browser pages are opened in (browser.py). Empty: the Chromium Playwright downloaded with its own version,
+# which changes only when Playwright does, so on a computer that runs for months it falls behind on security fixes.
+# On a server, name the system's own instead (CAREER_AGENT_CHROMIUM=/usr/bin/chromium on Debian): the system's
+# automatic security updates keep that one patched. Named, it is the only browser used.
+CHROMIUM = os.environ.get("CAREER_AGENT_CHROMIUM", "").strip()
+
 DATA_DIR: Path
 DB_PATH: Path
 FILES_DIR: Path
