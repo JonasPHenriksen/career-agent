@@ -40,9 +40,9 @@ between such a page and the server: Chromium's own sandbox, which the app always
 getting its security fixes (on a server, the system's own Chromium, `CAREER_AGENT_CHROMIUM`); and the server
 fencing the whole service in (no way to the home network, none of the user's other files, its own process space).
 *What is left:* whoever got through all three would hold what the service itself must have: the career data and
-the Claude login it uses. And the service runs as the server's ordinary user.
-*Where to start:* a user of its own for the app, with its own Claude login, so that nothing it holds belongs to
-anyone else.
+the app's own Claude token (on the server the app has one of its own, so the user's Claude login and Claude Code
+folder are not in its reach). And the service runs as the server's ordinary user.
+*Where to start:* a user of its own for the app, so that not even the kernel's idea of who it is is shared.
 
 **A robots.txt bigger than the download limit counts as no rules.** A rules file the app cannot read because the
 site is down or failing means the site is not read. One that is given up as too big (over 25 MB) is treated like a

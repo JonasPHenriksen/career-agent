@@ -348,7 +348,9 @@ What's different there: letters use Liberation Sans in
 place of Arial (Gelasio in place of Georgia) and CVs Charis in place of Charter, fonts drawn to the same
 measurements; `.doc`, `.rtf` and `.pages` files have to be saved as PDF or Word first; API keys are kept in
 `secrets.json` in the data folder (readable only by you) instead of the Keychain; and Claude Code has to be
-installed and logged in for the server's user.
+installed for the server's user, and either logged in there or, better on a server, given a token of the app's own
+(`claude setup-token`; the app looks for it as `CLAUDE_CODE_OAUTH_TOKEN` in its environment, then in `secrets.json`),
+so the service needs nothing of that user's own Claude Code folder.
 
 ## Your data
 
