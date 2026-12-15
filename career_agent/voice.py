@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from statistics import mean, pstdev
 
 from . import db, llm, settings
@@ -57,6 +58,61 @@ METRICS = [
 ]
 # A colon in a sentence, not in a clock time (7:56) or a web address.
 PROSE_COLON = re.compile(r"(?<!\d):(?!\d|//)")
+
+
+# ---------------------------------------------------------------------------------------
+# Characters you never type (your list, 2026-12-15)
+#
+# The writers put "én", "dér" and "idé" in nearly half the letters. Correct Danish, but not how you write. The list goes
+# into the writers' instructions (character_rules), and the voice check names any that slip through. Names keep their
+# spelling, and so does the CV's own layout: the dashes in its periods and the dots between fields are the app's.
+# ---------------------------------------------------------------------------------------
+
+OWN_LETTERS = {"da": "æøå", "no": "æøå", "sv": "åäö", "de": "äöüß"}
+BANNED_MARKS = {"—": "em dash", "–": "en dash", "…": "one-character ellipsis",
+                **dict.fromkeys("“”„‘’‚«»", "curly or angled quote")}
+BANNED_SYMBOLS = re.compile("[•●○■▪‣·×≈≥≤½¼¾™®©\u2190-\u21ff\u2500-\u27bf\u2b00-\u2bff\U0001f000-\U0001faff]")
+INVISIBLE = re.compile("[\u00a0\u00ad\u2000-\u200f\u2028\u2029\u202f\u205f\u2060\ufeff]")
+CV_LAYOUT = "—–·"  # what the CV's Markdown puts between a title, an employer, dates and a place
+# Ordinary words that a capital at the start of a sentence doesn't turn into a name.
+_ACCENTED_WORDS = re.compile(r"(én|ét|dér|hér|idé\w*)$")
+
+
+def character_rules(language: str | None) -> str:
+    """The banned characters as a rule for a model that writes in your name."""
+    own = OWN_LETTERS.get((language or "").lower()[:2], "")
+    return (
+        "Characters never to write, in a letter, its subject, a CV or an email, because the candidate doesn't type them: "
+        "letters with accents or other marks (é, è, ê, á, à, ä, ó, ö, ú, ü, í, ñ, ç and the like"
+        + (f"; {', '.join(own)} are ordinary letters here and stay" if own else "") + "); long dashes (— and –); curly or "
+        "angled quotes (“ ” „ ‘ ’ « »); the ellipsis (…); bullets, dots, arrows, ticks, stars and emojis (• · → ✓ ★); "
+        "× ≈ ≥ ≤ ½ ™ ® ©; non-breaking spaces and other invisible characters. Use what is on the keyboard instead: the "
+        "plain letter (\"en\", \"et\", \"ide\", \"der\"; where that could be misread, say it another way, such as \"en "
+        "enkelt\"), a comma or two sentences for a dash (not a hyphen with spaces around it), straight quotes (\" and '), "
+        "and words for symbols. This goes before keeping a wording: the style guide, the ad, the career database and the "
+        "candidate's own CV may have these characters, the text you write doesn't. Two exceptions: names of people, "
+        "companies, places and products keep their real spelling (José, Nestlé), and the dashes and dots of a CV "
+        "structure you are told to follow stay.")
+
+
+def banned_characters(text: str | None, language: str | None = None, skip: str = "") -> list[str]:
+    """What in a text is on the list, each the way a note shows it: “én”, – (en dash). A word with an accent and a
+    capital is taken for a name. `skip` are marks that are layout here."""
+    text = unicodedata.normalize("NFC", text or "")
+    own = "æøå" + OWN_LETTERS.get((language or "").lower()[:2], "")
+    found = []
+    for word in re.findall(r"[^\W\d_]+", text):
+        low = word.lower()
+        if not any(c not in own and len(unicodedata.normalize("NFD", c)) > 1 for c in low):
+            continue
+        if word[0].isupper() and not _ACCENTED_WORDS.match(low):
+            continue
+        found.append(f"“{word}”")
+    found += [f"{c} ({BANNED_MARKS[c]})" for c in text if c in BANNED_MARKS and c not in skip]
+    found += [c for c in BANNED_SYMBOLS.findall(text) if c not in skip]
+    if INVISIBLE.search(text):
+        found.append("an invisible character, such as a non-breaking space")
+    return list(dict.fromkeys(found))
 
 
 def sentences(text: str) -> list[str]:
@@ -221,9 +277,10 @@ def check(text: str, language: str | None) -> dict:
         metrics.append({"key": key, "label": label, "draft": draft[key], "yours": yours, "flag": flag})
 
     notes = []
-    if draft.get("em_dash_per_1k", 0) > 0 and (base.get("em_dash_per_1k") or 0) < 0.5:
+    banned = banned_characters(text, language)
+    if banned:
         penalty += 8
-        notes.append("Uses em dashes (—), which you normally don't.")
+        notes.append(f"Characters you never write: {', '.join(banned)}.")
 
     corpus = _corpus_lower()
     lowered = (text or "").lower()
@@ -248,6 +305,21 @@ def check(text: str, language: str | None) -> dict:
     return {"score": max(0, 100 - penalty), "metrics": metrics, "phrases": phrases, "notes": notes,
             "basis": "targets" if targets else "letters",
             "baseline_samples": base.get("samples", 0), "words": draft.get("words", 0)}
+
+
+def check_application(app: dict) -> dict:
+    """The voice check of an application: its letter (the score and the measures), and banned characters in the
+    subject and the CV too."""
+    from . import cvdata
+
+    v = check(app.get("letter") or "", app.get("language"))
+    data = db.jload(app.get("cv_data"), None)
+    cv = (banned_characters("\n".join(sorted(cvdata.all_texts(data))), app.get("language")) if data
+          else banned_characters(app.get("cv"), app.get("language"), skip=CV_LAYOUT))
+    for where, banned in (("Subject", banned_characters(app.get("subject"), app.get("language"))), ("CV", cv)):
+        if banned:
+            v["notes"].append(f"{where}: characters you never write: {', '.join(banned)}.")
+    return v
 
 
 # ---------------------------------------------------------------------------------------
@@ -404,6 +476,7 @@ Flag a figure of speech only when it is a stock pitch phrase or more ornate than
 meaning, nothing added, nothing left out. It must fit where the sentence stands in the letter.
 - The plainer version never has a colon, a semicolon or an em dash: they don't write them. Use two sentences or an \
 ordinary joining word instead.
+- The plainer version keeps to this too. {characters}
 - The plainer version must be clearly plainer, not just different. Don't swap one image, phrase or word for \
 another of the same kind, and don't make the meaning narrower or broader. If they wouldn't pick your version at \
 a glance with the two side by side, leave the sentence alone.
@@ -504,7 +577,7 @@ def read(text: str, language: str | None, settled: list[str] | None = None, left
     if kept:
         shown += ("\n\nFor sentences " + ", ".join(f"[{n}]" for n in kept) + " an earlier reading suggested a plainer "
                   "version, and the candidate chose to keep their own. Leave them alone and don't mention them.")
-    d = llm.run(llm.STEP_TIER["voice"], "voice_read", READ_SYSTEM.format(guide=guide),
+    d = llm.run(llm.STEP_TIER["voice"], "voice_read", READ_SYSTEM.format(guide=guide, characters=character_rules(lang)),
                 "LETTER, EACH SENTENCE NUMBERED (a blank line between paragraphs):\n\n" + shown,
                 READ_SCHEMA, max_tokens=4000, effort="medium").data
     by_n = {n: s for block in paras for n, s in block}

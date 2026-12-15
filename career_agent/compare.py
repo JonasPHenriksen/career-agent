@@ -515,10 +515,9 @@ def adjust(app_id: int, subject: str | None, letter_text: str | None, lines: dic
         keep(app_id)
         return
     writer._save_version(app_id, "Before your edit")
-    if "letter" in patch:
-        v = voice.check(patch["letter"], app["language"])
-        kept = voice.read_notes({**app, **patch})
-        if kept:
-            v["read"] = kept
-        patch["voice"] = db.jdump(v)
+    v = voice.check_application({**app, **patch})
+    kept = voice.read_notes({**app, **patch})
+    if kept:
+        v["read"] = kept
+    patch["voice"] = db.jdump(v)
     db.update("applications", app_id, {**patch, "revision": _decided(rec, "edited"), "updated_at": db.now()})

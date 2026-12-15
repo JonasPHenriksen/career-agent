@@ -818,7 +818,7 @@ async def application_save(request: Request, app_id: int):
     db.insert("app_versions", {"application_id": app_id, "label": "Before your edit", "subject": a["subject"],
                                "letter": a["letter"], "cv": a["cv"], "cv_data": a["cv_data"], "created_at": db.now()})
     db.update("applications", app_id, patch)
-    v = voice.check(patch.get("letter", a["letter"]) or "", a["language"])
+    v = voice.check_application({**a, **patch})
     kept = voice.read_notes({**a, **patch})  # the read for your voice stays while the letter is the one it read
     if kept:
         v["read"] = kept

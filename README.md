@@ -101,7 +101,9 @@ job sources ──► quick screening ──► read the ad ──► fit score 
   letter and CV as backed, stretched or unsupported, so you fix problems before an interviewer finds them.
 * **Your voice.** A style guide is written from your own texts, your best past applications are used
   as examples, and every draft is compared with your own sentence length, paragraphing and phrasing.
-  Stock phrases you never use ("passionate about", "brænder for", em dashes…) are flagged. With the fact
+  Stock phrases you never use ("passionate about", "brænder for"…) are flagged. The writers also have a list of
+  characters you never type (é and other accents, long dashes, curly quotes, …, symbols, emojis); names keep
+  their spelling, and the Voice tab names any that slip through in the letter, its subject or the CV. With the fact
   check, a model reads the letter next to your style guide and marks the sentences that don't sound like
   you, each with a plainer version; tick the ones you want and the letter is revised with them. A letter
   that hasn't changed isn't read again. It's its own step under Settings → AI models, so it can use another
