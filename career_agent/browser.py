@@ -222,7 +222,12 @@ def _card_links(page) -> list[list]:
     return [["", found]] if found else []
 
 
-_IN_COOKIE_BANNER = "e => !!e.closest('[id*=cookie i],[class*=cookie i],[id*=Cybot],[id*=consent i],[class*=consent i]')"
+# The banner, not a page whose own <html> or <body> a theme or cookie plugin has marked (as in fetch.html_to_text):
+# there every button counted as the banner's, and none was pressed.
+_IN_COOKIE_BANNER = """e => {
+  const b = e.closest('[id*=cookie i],[class*=cookie i],[id*=Cybot],[id*=consent i],[class*=consent i]');
+  return !!b && b !== document.documentElement && b !== document.body && !b.querySelector('main, article');
+}"""
 _NEXT = re.compile(r"^\s*(?:»|›|>|næste|next)\s*$", re.I)
 NEXT_PAGES = 4
 

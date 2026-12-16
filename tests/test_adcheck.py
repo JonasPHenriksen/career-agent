@@ -61,6 +61,13 @@ def test_what_a_gone_ad_looks_like(pages):
     assert real_page_state(renewed, title) == ("gone", 'jobbank.dk says "stilling er udløbet"'), \
         "the employer's own note wins over a board that keeps renewing the ad"
 
+    # 2026-12-16: four Vestas ads taken down waited for a paste as "doesn't look like a single job ad"
+    for apostrophe in ("'", "’"):
+        vestas = "https://careers.vestas.example/job/Aarhus-N-Project-Manager-Regi-8200/1455544133/"
+        pages[vestas] = (vestas, "<html><title>Job Details | Vestas</title><p>Language</p><p>" + "Dansk Deutsch English. " * 40
+                         + f"</p><p>You can{apostrophe}t view this job because it{apostrophe}s not available at this time.</p></html>")
+        assert real_page_state(vestas, "Project Manager")[0] == "gone", apostrophe
+
     pages["https://www.jobindex.dk/vis-job/r1234567"] = ("https://www.jobindex.dk/jobsoegning", "<html>Jobs</html>")
     assert real_page_state("https://www.jobindex.dk/vis-job/r1234567", title)[0] == "gone", "sent on to the job list"
     pages["https://www.jobindex.dk/c?t=h7654321"] = ("https://careers.example.com/ad/5", AD)

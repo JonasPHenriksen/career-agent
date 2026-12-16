@@ -42,6 +42,8 @@ CLOSED_NOTICE = re.compile(
     # "OBS: Denne stilling er udløbet, og vi søger ikke lige nu…" at the top of an ad the board keeps renewing, its
     # data valid for another month (Emento on jobbank.dk, 2026-11-29). Not "ansøgningsfristen er udløbet": an ad says that.
     r"|(?<!fristen for )stilling(?:en)? er udløbet"
+    # SAP SuccessFactors' career sites, on an ad taken down (Vestas, 2026-12-16: four such ads had been "can't be read")
+    r"|you can['’]?t view this job because it['’]?s not available"
     r"|no longer accepting applications|(?:job|position|posting|vacancy) you are looking for"
     r"|this (?:job|position|posting|vacancy|job posting) (?:has expired|has been closed|is closed"
     r"|is no longer (?:available|active))",

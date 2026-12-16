@@ -209,6 +209,8 @@ _TOWNS: list[tuple[str, str, float, float, tuple[int, ...], tuple[str, ...]]] = 
     ("Holte", "Z", 55.813, 12.469, (2840,), ()),  # Brdr. Jørgensen Instruments, Rudersdal (not the hamlet by Haderslev)
     # Found by Data checks on 2026-12-11 (coordinates from OpenStreetMap)
     ("Præstø", "Z", 55.118, 12.054, (4720,), ("praestoe",)),  # Insatech, south Zealand
+    # Found by Data checks on 2026-12-16 (coordinates from OpenStreetMap)
+    ("Vemmelev", "Z", 55.363, 11.258, (4241,), ()),  # BILA's Dan Palletiser, between Korsør and Slagelse
     # Named in two or more ads each and not in the list (the review of 2026-12-11). Coordinates from memory, good to
     # a kilometre or two: Erritsø and Bredsten are well inside 50 km of Horsens, every other one far beyond it.
     ("Erritsø", "J", 55.545, 9.710, (), ()),  # the south-west of Fredericia

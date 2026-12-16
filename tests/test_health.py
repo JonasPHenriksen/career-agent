@@ -177,7 +177,8 @@ def test_the_towns_data_checks_found_missing_are_measured(fake):
     for written, town, lo, hi in (("Gelsted", "Gelsted", 55, 62), ("5591 Gelsted", "Gelsted", 55, 62),  # 2026-12-08
                                   ("Sunds", "Sunds", 60, 70), ("7451 Sunds", "Sunds", 60, 70),
                                   ("Holte", "Holte", 180, 230), ("2840 Holte", "Holte", 180, 230),  # 2026-12-09
-                                  ("Præstø", "Præstø", 180, 210), ("4720 Præstø", "Præstø", 180, 210)):  # 2026-12-11
+                                  ("Præstø", "Præstø", 180, 210), ("4720 Præstø", "Præstø", 180, 210),  # 2026-12-11
+                                  ("Vemmelev", "Vemmelev", 100, 150), ("4241 Vemmelev", "Vemmelev", 100, 150)):  # 2026-12-16
         r = places.reach(written, "Horsens", 50)
         assert r["town"] == town and lo < r["km"] < hi and r["inside"] is False, (written, r)
 

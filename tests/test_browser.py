@@ -226,6 +226,18 @@ def test_a_browser_page_showing_much_less_than_the_plain_one_isnt_used(monkeypat
     assert not seen.browser and "Vi søger en udvikler" in seen.text, "a cookie wall doesn't replace the ad"
 
 
+def test_a_page_marked_by_its_cookie_plugin_isnt_thrown_away_as_the_banner():
+    # 2026-12-16: Enzee Commodities' theme writes "av-cookies-no-cookie-consent" on <html> itself, and the ad's 9,000
+    # characters came out as none. Other plugins mark <body>, or a wrapper around the whole page.
+    ad, banner = "<h1>Senior Software Engineer</h1><p>You build our trading platforms.</p>", '<div id="cookie-bar">We use cookies.</div>'
+    for page in (f'<html class="responsive av-cookies-no-cookie-consent"><body>{banner}{ad}</body></html>',
+                 f'<html><body class="home cookies-not-set">{banner}{ad}</body></html>',
+                 f'<html><body><div class="has-cookie-bar">{banner}<main>{ad}</main></div></body></html>',
+                 f'<html><body><div class="cookie-wall"><div class="cookie-text">We use cookies.</div></div>{ad}</body></html>'):
+        text = fetch.html_to_text(page)[1]
+        assert "You build our trading platforms." in text and "We use cookies" not in text, page
+
+
 def test_the_browser_has_the_last_word_when_the_plain_page_still_carries_a_closed_ad(fake, plain, shown):
     data = '<script type="application/ld+json">{"@type": "JobPosting", "title": "ERP-udvikler"}</script>'
     plain["https://ats.example/job/7"] = data + "<div id='app'></div>"

@@ -450,7 +450,10 @@ def html_to_text(html: str) -> tuple[str, str]:
     for tag in soup(_BOILERPLATE):
         tag.decompose()
     for el in soup.select('[id*="cookie" i], [class*="cookie" i], [id*="consent" i], [class*="consent" i]'):
-        el.decompose()
+        # The banner goes, never the page: a site's theme or cookie plugin can mark the page itself (2026-12-16: Enzee
+        # Commodities' <html class="… av-cookies-no-cookie-consent …">, whose whole ad was thrown away as a banner).
+        if not el.decomposed and el.name not in ("html", "body") and not el.find(["main", "article"]):
+            el.decompose()
     root = None
     for sel in ("main", "article", '[role="main"]'):
         cand = soup.select_one(sel)

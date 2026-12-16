@@ -13,7 +13,8 @@ class Resp:
 
 
 def test_a_closed_site_is_skipped_without_asking_and_looked_at_again_later(fake, monkeypatch):
-    assert access.seed() == 3 and access.seed() == 0, "seeded once"
+    assert access.seed() == 2 and access.seed() == 0, "seeded once"
+    assert access.closed("https://careers.vestas.com/job/x/1") is None, "its live ads show in full (2026-12-16)"
     asked = []
     monkeypatch.setattr(fetch, "_get",lambda url, **k: asked.append(url) or Resp(url, "<p>ok</p>"))
     try:

@@ -13,7 +13,8 @@ Reasons:
 - login: the page needs you to be logged in (LinkedIn)
 - blocked: the site refuses automated visitors (HTTP 403, a bot wall)
 - hidden: the page shows its content to a person's browser but not to an automated one, even a real browser
-Started 2026-11-30 from twoday (robots), LinkedIn (login), Siemens Energy (blocked) and Vestas (hidden)."""
+Started 2026-11-30 from twoday (robots), LinkedIn (login), Siemens Energy (blocked) and Vestas (hidden); the last
+two have left it since."""
 from __future__ import annotations
 
 from datetime import timedelta
@@ -36,8 +37,8 @@ SEED = [
      "https://www.linkedin.com/jobs/"),
     # jobs.siemens-energy.com (HTTP 403, 2026-11-30) left the list on 2026-12-01: Siemens Energy and Siemens Gamesa
     # are now Omterra, and the old address sends you on to jobs.omterra.com, whose robots rules allow its job lists.
-    ("careers.vestas.com", "hidden", "The job search is built in the browser, its robots rules forbid the RSS feed, "
-     "and job pages show only a menu even in a real browser.", "https://careers.vestas.com/"),
+    # careers.vestas.com ("hidden", 2026-11-30) left the list on 2026-12-16: the job pages that showed "only a menu" were
+    # ads taken down (adcheck.CLOSED_NOTICE knows their words now). Live ads and the search show in full in the browser.
 ]
 
 
