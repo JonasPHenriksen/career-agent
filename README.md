@@ -354,6 +354,24 @@ installed for the server's user, and either logged in there or, better on a serv
 (`claude setup-token`; the app looks for it as `CLAUDE_CODE_OAUTH_TOKEN` in its environment, then in `secrets.json`),
 so the service needs nothing of that user's own Claude Code folder.
 
+**Switching it off and on.** On the home server it runs on (its units, the Caddy login and the firewall rule are
+described in that server's host-maintenance README), one script does both, and keeps every file:
+
+```bash
+./load-offload.sh offload
+```
+
+stops the app, its login page and its login container, keeps them off after a reboot, and closes port 8484: the
+app then only sits on disk, with its data folder still in the server's backup. It waits while a task is running
+(`offload --now` stops it anyway; the task goes back in the queue).
+
+```bash
+./load-offload.sh load
+```
+
+brings it back as it was and waits until the app answers; `./load-offload.sh status` says which it is. It is
+offloaded since 21 December 2026.
+
 ## Your data
 
 Everything lives in `./data` (or `--data /some/folder`): the SQLite database, uploaded files and
