@@ -343,8 +343,9 @@ in, `PrivatePIDs`, `NoNewPrivileges`). The app is written to run that way: it wr
 to the temporary folder (Claude Code, which it starts, also needs the folder its login is kept in).
 
 It runs all day there, but with **Work only while the app is open** (the default) it uses a model and visits job
-sites only while you have it open. The data folder belongs in the server's own backups; the app keeps a consistent
-copy of the database there every day (`data/snapshots/`), since a copy of the live file taken mid-write may not open.
+sites only while you have it open. The data folder belongs in the server's own backups; the app keeps consistent
+copies of the database there (`data/snapshots/`, once a day unless you set it otherwise), since a copy of the live
+file taken mid-write may not open.
 
 What's different there: letters use Liberation Sans in
 place of Arial (Gelasio in place of Georgia) and CVs Charis in place of Charter, fonts drawn to the same
@@ -411,8 +412,9 @@ Every change to your data is recorded before it happens, so nothing is lost by a
 Your own changes and every deletion are kept for good; the agent's own edits (mostly jobs scored again) are kept
 for 90 days. Not recorded: search passages and embeddings (rebuilt when needed), the model-call log and the task
 queue. Changes made outside the app, such as with the `sqlite3` command, can't be seen by the history, so the app
-also makes a full copy of the database once a day, when it starts and every day it keeps running, in
-`data/snapshots/` (the newest 7 are kept).
+also makes full copies of the database in `data/snapshots/`, when it starts and while it keeps running. **Settings →
+Your data → Snapshots** says how often (every 24 hours, unless you change it) and how many are kept (the newest 7;
+0 = endless).
 
 The career database has eight kinds of fact: experience, education, projects, smaller programs and utilities,
 skills, certifications, languages and about me. A result is never a fact of its own: it is written into the

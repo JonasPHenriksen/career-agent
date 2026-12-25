@@ -56,10 +56,10 @@ def with_model_msg(f: dict, text: str) -> str:
 async def lifespan(_app: FastAPI):
     db.init()
     try:
-        history.daily_copy()
+        history.snapshot_when_due()
         history.prune()
     except Exception:  # noqa: BLE001 - a full disk mustn't stop the app from starting
-        log.exception("daily copy or history pruning failed")
+        log.exception("snapshot or history pruning failed")
     with history.op("Starting the app"):
         llm.bootstrap()
         tasks.recover()
@@ -1803,7 +1803,8 @@ def insights_page(request: Request):
 def settings_page(request: Request):
     st = llm.status()
     return render(request, "settings.html", st=st, cfg=settings.get("llm"), auto=settings.get("automation"),
-                  w=settings.get("writing"),
+                  w=settings.get("writing"), snap=settings.get("snapshots"),
+                  snap_sizes=[p.stat().st_size for _, p in history.snapshots()],
                   sources=db.q("SELECT * FROM sources ORDER BY id"), source_kinds=sources.KINDS,
                   collect_bookmark=collect.bookmark(str(request.base_url)),
                   collect_sites=sorted({name for name, _ in collect.SITES.values()}),
@@ -2143,6 +2144,23 @@ def sources_delete(request: Request, source_id: int):
     db.ex("DELETE FROM sources WHERE id = ?", (source_id,))
     db.ex("DELETE FROM settings WHERE key = ?", (f"alerts_seen:{source_id}",))
     return go("/settings#sources", msg="Source removed. Jobs it found are kept.")
+
+
+@app.post("/settings/snapshots")
+async def settings_snapshots(request: Request):
+    f = await form(request)
+    now = settings.get("snapshots")
+
+    def num(key: str, lo: int, hi: int) -> int:
+        try:
+            return max(lo, min(hi, int(f.get(key, ""))))
+        except ValueError:
+            return now[key]  # not a number: as it was, since a guess could delete copies
+
+    new = settings.update("snapshots", {"keep": num("keep", 0, 10000), "every_hours": num("every_hours", 1, 8760)})
+    every = "every hour" if new["every_hours"] == 1 else f"every {new['every_hours']} hours"
+    kept = {0: "all of them are kept", 1: "only the newest is kept"}.get(new["keep"], f"the newest {new['keep']} are kept")
+    return go("/settings#snapshots", msg=f"Saved. A snapshot is made {every}, and {kept}.")
 
 
 @app.get("/settings/backup")

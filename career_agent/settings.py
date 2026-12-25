@@ -82,10 +82,14 @@ DEFAULTS: dict[str, Any] = {
         "folder": "",  # the agent folder; "" = Agents in the data folder, if it exists
         "use": True,  # put its profile, summaries and style guides into the writing prompts
     },
+    "snapshots": {  # full copies of the database in data/snapshots (history.snapshot_when_due)
+        "keep": 7,  # how many; 0 = all of them, for good
+        "every_hours": 24,
+    },
     "dismissed_facts": [],  # titles of facts you removed for good: reading a document again doesn't bring them back
     "style_guide": "",
     "style_stats": {},
-    "state": {"llm_bootstrapped": False, "last_maintenance": "", "last_digest": ""},
+    "state": {"llm_bootstrapped": False, "last_maintenance": "", "last_digest": "", "last_tidy": ""},
 }
 
 

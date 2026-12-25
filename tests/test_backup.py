@@ -39,7 +39,7 @@ def test_settings_offers_the_download_and_no_backup_folder(fake):
     assert "Nextcloud" not in page and 'name="folder"' not in page and "/settings/backup/run" not in page
 
 
-def test_the_scheduler_keeps_a_daily_copy_of_the_database(fake, monkeypatch):
+def test_the_scheduler_takes_a_snapshot_of_the_database(fake, monkeypatch):
     monkeypatch.setattr(tasks, "queue_due", lambda: 0)
     snapshot = config.DATA_DIR / "snapshots" / f"career-{date.today().isoformat()}.db"
     snapshot.unlink(missing_ok=True)

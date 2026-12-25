@@ -6,7 +6,7 @@ deletes, only the changed columns for edits), tagged with the operation running 
 the app, or a background task. Undoing an operation puts every row it touched back as it was.
 
 The triggers live only on the app's own connections, so changes made outside the app (the sqlite3 command, scripts)
-aren't recorded. The daily copy of the database covers those.
+aren't recorded. The snapshots of the whole database cover those.
 """
 from __future__ import annotations
 
@@ -17,9 +17,10 @@ import sqlite3
 import threading
 import time
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import datetime, timedelta
+from pathlib import Path
 
-from . import config, db
+from . import config, db, settings
 
 # The tables that hold your data. Not here: passages and embeddings (rebuilt from documents and facts), the model-call
 # log, the task queue and sync bookkeeping.
@@ -37,7 +38,6 @@ NOUNS = {"settings": ("setting", "settings"), "documents": ("document", "documen
 NAME_FIELDS = ("title", "name", "filename", "label", "subject", "key", "summary", "type", "url")
 
 KEEP_AUTOMATIC_DAYS = 90  # your own changes are kept for good
-KEEP_DAILY_COPIES = 7
 
 
 @dataclass
@@ -376,7 +376,7 @@ def restore(change_id: int, force: bool = False) -> int:
 
 
 # ---------------------------------------------------------------------------------------
-# Keeping it tidy, and the daily copy
+# Keeping it tidy, and the snapshots
 # ---------------------------------------------------------------------------------------
 
 def prune(days: int = KEEP_AUTOMATIC_DAYS) -> int:
@@ -391,15 +391,34 @@ def prune(days: int = KEEP_AUTOMATIC_DAYS) -> int:
     return n
 
 
-def daily_copy(keep: int = KEEP_DAILY_COPIES) -> str | None:
-    """A full copy of the database, at most one a day, keeping the newest `keep`. It covers changes the history
-    can't see, such as edits made outside the app."""
+def snapshots() -> list[tuple[datetime, Path]]:
+    """The copies in data/snapshots, oldest first, each with the time in its name. Any other file there isn't ours."""
+    found = []
+    for path in (config.DATA_DIR / "snapshots").glob("career-*.db"):
+        for name in ("career-%Y-%m-%d.db", "career-%Y-%m-%d_%H%M.db"):
+            with contextlib.suppress(ValueError):
+                found.append((datetime.strptime(path.name, name), path))
+    return sorted(found)
+
+
+def snapshot_when_due(now: datetime | None = None) -> str | None:
+    """A full copy of the database, as often as Settings says, keeping as many as it says (0 = all of them). It covers
+    changes the history can't see, such as edits made outside the app.
+
+    A copy made every so many whole days is named after its day and counts from midnight, so the next one is due when
+    the day comes, whatever time the app was started. Any other copy has its time in its name too."""
+    cfg = settings.get("snapshots")
+    keep, every = cfg["keep"], cfg["every_hours"]
+    now = now or datetime.now()
     folder = config.DATA_DIR / "snapshots"
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"career-{date.today().isoformat()}.db"
+    # One dated in the future (the clock was wrong) neither holds up the next copy nor pushes a real one out.
+    taken = [(when, path) for when, path in snapshots() if when <= now]
     made = None
-    if not path.exists():
-        tmp = path.with_suffix(".db.part")
+    if not taken or now - taken[-1][0] >= timedelta(hours=every):
+        path = folder / now.strftime("career-%Y-%m-%d.db" if every % 24 == 0 else "career-%Y-%m-%d_%H%M.db")
+        tmp = folder / "career.db.part"
+        tmp.unlink(missing_ok=True)  # from a copy that was cut short
         dst = sqlite3.connect(tmp)
         try:
             db.connect().backup(dst)
@@ -407,8 +426,9 @@ def daily_copy(keep: int = KEEP_DAILY_COPIES) -> str | None:
             dst.close()
         tmp.chmod(0o600)  # yours alone, like the database it copies
         shutil.move(tmp, path)
+        taken.append((now, path))
         made = str(path)
-    for old in sorted(folder.glob("career-*.db"))[:-keep]:
+    for _, old in taken[:-keep] if keep else []:
         old.unlink(missing_ok=True)
         for side in ("-wal", "-shm"):  # left behind when a copy was opened to look at
             old.with_name(old.name + side).unlink(missing_ok=True)

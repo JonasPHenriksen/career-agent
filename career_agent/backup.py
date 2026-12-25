@@ -2,8 +2,8 @@
 
 It holds a consistent copy of the database (made while the app runs), your files (uploaded documents, attachments,
 your CV photo), exported PDFs, your notes and the agent folder. Passwords and API keys are never in it. On a server the whole data folder is also in
-the server's own backups; the scheduler keeps a consistent daily copy of the database in data/snapshots for those
-(history.daily_copy), since a copy of the live file taken mid-write may not open.
+the server's own backups; the scheduler keeps consistent copies of the database in data/snapshots for those
+(history.snapshot_when_due), since a copy of the live file taken mid-write may not open.
 """
 from __future__ import annotations
 

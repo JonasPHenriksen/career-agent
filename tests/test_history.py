@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -126,7 +127,7 @@ def test_what_is_not_recorded(fake):
         settings.update("state", {"last_digest": "2026-11-17"})  # rewritten by the scheduler every minute
         db.insert("tasks", {"kind": "score_job", "payload": "{}", "status": "queued", "created_at": db.now()})
     assert db.scalar("SELECT COUNT(*) FROM changes") == n, "bookkeeping and the task queue aren't history"
-    other = sqlite3.connect(config.DB_PATH)  # outside the app: covered by the daily copy instead
+    other = sqlite3.connect(config.DB_PATH)  # outside the app: covered by the snapshots instead
     other.execute("INSERT INTO facts (category, title, created_at) VALUES ('skill', 'Outside', 'x')")
     other.commit()
     other.close()
@@ -142,17 +143,77 @@ def test_a_new_column_is_recorded_too(fake):
     assert json.loads(db.q1("SELECT after FROM changes WHERE op_id = ?", (o.id,))["after"])["colour"] == "red"
 
 
-def test_daily_copy_once_a_day_keeping_seven(fake):
+def test_a_snapshot_once_a_day_keeping_seven_unless_set_otherwise(fake):
     folder = config.DATA_DIR / "snapshots"
     folder.mkdir()
     for d in range(1, 10):
         (folder / f"career-2020-01-{d:02d}.db").write_bytes(b"old")
     _fact("In the copy")
-    made = history.daily_copy()
-    assert made and history.daily_copy() is None, "at most one a day"
+    made = history.snapshot_when_due()
+    assert made and history.snapshot_when_due() is None, "at most one a day"
     names = sorted(p.name for p in folder.glob("career-*.db"))
     assert len(names) == 7 and names[-1] == Path(made).name
     assert sqlite3.connect(made).execute("SELECT title FROM facts WHERE title = 'In the copy'").fetchone()
+
+
+def _snapshots_over(hours: int, start: datetime) -> list[str]:
+    """What the scheduler leaves in data/snapshots when it asks every half hour for this long."""
+    for n in range(hours * 2 + 1):
+        history.snapshot_when_due(start + timedelta(minutes=30 * n))
+    return [p.name for _, p in history.snapshots()]
+
+
+def test_how_often_a_snapshot_is_made(fake):
+    settings.update("snapshots", {"every_hours": 6})
+    assert _snapshots_over(24, datetime(2026, 3, 2, 14, 20)) == [
+        "career-2026-03-02_1420.db", "career-2026-03-02_2020.db", "career-2026-03-03_0220.db",
+        "career-2026-03-03_0820.db", "career-2026-03-03_1420.db"]
+    settings.update("snapshots", {"every_hours": 168})
+    assert _snapshots_over(24 * 15, datetime(2026, 3, 3, 15, 0))[5:] == ["career-2026-03-10.db", "career-2026-03-17.db"]
+
+
+def test_a_daily_snapshot_comes_with_the_day_not_24_hours_after_the_last(fake):
+    assert history.snapshot_when_due(datetime(2026, 3, 2, 22, 0)).endswith("career-2026-03-02.db")
+    assert history.snapshot_when_due(datetime(2026, 3, 2, 23, 59)) is None
+    assert history.snapshot_when_due(datetime(2026, 3, 3, 7, 0)).endswith("career-2026-03-03.db")
+
+
+def test_how_many_snapshots_are_kept(fake):
+    start = datetime(2026, 3, 1, 9, 0)
+    settings.update("snapshots", {"keep": 0})
+    assert len(_snapshots_over(24 * 20, start)) == 21, "0 is endless"
+    settings.update("snapshots", {"keep": 3})
+    assert history.snapshot_when_due(start + timedelta(days=20)) is None, "no new one is due"
+    assert [p.name for _, p in history.snapshots()] == [f"career-2026-03-{d}.db" for d in (19, 20, 21)]
+
+
+def test_only_real_snapshots_count(fake):
+    folder = config.DATA_DIR / "snapshots"
+    folder.mkdir()
+    for name in ("career-before-the-big-tidy.db", "career-2031-01-01.db"):  # made by hand; made while the clock was wrong
+        (folder / name).write_bytes(b"x")
+    (folder / "career.db.part").write_bytes(b"cut short by a full disk")
+    settings.update("snapshots", {"keep": 1})
+    for day in (2, 3):
+        assert history.snapshot_when_due(datetime(2026, 3, day, 9, 0))
+        assert history.snapshot_when_due(datetime(2026, 3, day, 9, 1)) is None
+    assert sorted(p.name for p in folder.iterdir()) == ["career-2026-03-03.db", "career-2031-01-01.db", "career-before-the-big-tidy.db"]
+
+
+def test_the_snapshot_settings_are_on_the_settings_page(fake):
+    c = TestClient(app)
+    page = c.get("/settings").text
+    assert 'name="keep" value="7"' in page and 'name="every_hours" value="24"' in page and "There are none yet." in page
+    page = c.post("/settings/snapshots", data={"keep": "0", "every_hours": "12"}).text
+    assert settings.get("snapshots") == {"keep": 0, "every_hours": 12}
+    assert "A snapshot is made every 12 hours, and all of them are kept." in page
+    history.snapshot_when_due()
+    assert "Now: 1 copy," in c.get("/settings").text
+    for wrong in ({"keep": "", "every_hours": ""}, {"keep": "a few", "every_hours": "2.5"}, {}):
+        c.post("/settings/snapshots", data=wrong)
+        assert settings.get("snapshots") == {"keep": 0, "every_hours": 12}, "not a number: nothing changes, so nothing is deleted"
+    c.post("/settings/snapshots", data={"keep": "-4", "every_hours": "0"})
+    assert settings.get("snapshots") == {"keep": 0, "every_hours": 1}
 
 
 def test_history_page(fake):

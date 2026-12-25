@@ -625,7 +625,7 @@ def _daily_tidy() -> None:
 
 async def scheduler_loop(stop: asyncio.Event) -> None:
     """Checks sources when due, checks that the ads you care about are still up, marks ghosted applications, sends a
-    morning digest, keeps a daily copy of the database, and keeps the list of Claude models your plan offers up to date."""
+    morning digest, takes the snapshots of the database, tidies once a day, and keeps the list of Claude models your plan offers up to date."""
     from . import adcheck, health, tracker
     from .llm import plan as llm_plan
 
@@ -633,19 +633,25 @@ async def scheduler_loop(stop: asyncio.Event) -> None:
         try:
             with history.op("Checking what's due"):
                 queue_due()
-            # A consistent copy of the database once a day, also while nobody uses the app: the server's own
-            # backups copy the data folder, and a copy of the live database taken mid-write may not open.
+            # A consistent copy of the database, also while nobody uses the app: the server's own backups copy the
+            # data folder, and a copy of the live database taken mid-write may not open.
             try:
-                if await asyncio.to_thread(history.daily_copy):
-                    # Once a day, with the copy: what the app otherwise only did when it started. On a server it
-                    # runs for weeks, so History's old automatic entries were never forgotten and work that had
-                    # used up its tries stayed failed until the next restart (2026-12-11). Neither uses a model or
-                    # the web: one tidies, the other only queues.
-                    await asyncio.to_thread(_daily_tidy)
+                await asyncio.to_thread(history.snapshot_when_due)
             except Exception:  # noqa: BLE001 - a full disk mustn't stop the rest of the schedule
-                log.exception("daily copy of the database failed")
+                log.exception("snapshot of the database failed")
             state = settings.get("state")
             now_local = datetime.now()
+            today = now_local.date().isoformat()
+            if state.get("last_tidy") != today:
+                # Once a day, however often snapshots are taken: what the app otherwise only did when it started. On
+                # a server it runs for weeks, so History's old automatic entries were never forgotten and work that
+                # had used up its tries stayed failed until the next restart (2026-12-11). Neither uses a model or
+                # the web: one tidies, the other only queues.
+                settings.update("state", {"last_tidy": today})
+                try:
+                    await asyncio.to_thread(_daily_tidy)
+                except Exception:  # noqa: BLE001
+                    log.exception("daily tidy failed")
             last_maint = db.parse_ts(state.get("last_maintenance"))
             if not on_hold() and adcheck.due():  # on start, then every few hours; no model is used
                 settings.update("state", {"ads_checked_at": db.now()})
@@ -661,7 +667,6 @@ async def scheduler_loop(stop: asyncio.Event) -> None:
             if not last_maint or (db.parse_ts(db.now()) - last_maint).total_seconds() > 6 * 3600:
                 enqueue("maintenance", {}, ref="maintenance")
                 settings.update("state", {"last_maintenance": db.now()})
-            today = now_local.date().isoformat()
             if now_local.hour >= 8 and state.get("last_digest") != today:
                 settings.update("state", {"last_digest": today})
                 await asyncio.to_thread(_in_history, "Morning digest", tracker.daily_digest)

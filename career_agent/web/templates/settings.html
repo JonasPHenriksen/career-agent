@@ -257,12 +257,23 @@
 <section class="card" id="data">
   <h2>Your data</h2>
   <p class="small text-2">Everything is stored in <code>{{ data_dir }}</code>: the database, your uploaded files, exported PDFs and your notes.
-    On a server that folder is in the server's own backups too, with a fresh copy of the database every day.</p>
+    On a server that folder is in the server's own backups too, with the snapshots below.</p>
 
   <h3 id="backup" style="margin-top:1.2rem">Backup</h3>
   <p class="small text-2">A zip of all your personal data, downloaded to the device you're using: the database (your profile, jobs,
     applications and settings), your files, exported PDFs and your notes. Passwords and API keys are never in it. A README inside says how to restore it.</p>
   <div class="row"><a class="btn" href="/settings/backup">Download a backup (.zip)</a><a class="btn ghost" href="/tasks">Background tasks</a></div>
+
+  <h3 id="snapshots" style="margin-top:1.2rem">Snapshots</h3>
+  <p class="small text-2">Full copies of the database that the app makes by itself while it runs, in <code>snapshots</code> in the folder above, so you
+    can go back to an earlier day. They aren't in the backup you download. {% if snap_sizes %}Now: {{ snap_sizes|length }} {{ 'copy' if snap_sizes|length == 1 else 'copies' }}, {{ (snap_sizes|sum / 1000000)|round|int }} MB.{% else %}There are none yet.{% endif %}</p>
+  <form method="post" action="/settings/snapshots">
+    <div class="fields-2">
+      <div class="field"><label for="snap_keep">How many to keep <span class="hint">· 0 = endless; with a lower number the oldest are deleted within a minute, for good</span></label><input id="snap_keep" type="number" name="keep" value="{{ snap.keep }}" min="0" max="10000" required></div>
+      <div class="field"><label for="snap_every">Make one every (hours) <span class="hint">· 24 = once a day, 168 = once a week</span></label><input id="snap_every" type="number" name="every_hours" value="{{ snap.every_hours }}" min="1" max="8760" required></div>
+    </div>
+    <button class="btn primary">Save</button>
+  </form>
 </section>
 </div>
 {% endblock %}

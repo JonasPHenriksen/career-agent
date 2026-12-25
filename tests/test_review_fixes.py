@@ -9,7 +9,7 @@ import zipfile
 import pytest
 from fastapi.testclient import TestClient
 
-from career_agent import backup, config, cvrender, db, history, jobs, profile, tasks, tracker, writer
+from career_agent import backup, config, cvrender, db, history, jobs, profile, settings, tasks, tracker, writer
 from career_agent.llm import LLMTransient, providers
 from career_agent.web.app import app
 
@@ -192,21 +192,26 @@ def test_the_daily_tidy_runs_without_a_restart(fake, monkeypatch):
     monkeypatch.setattr(history, "prune", lambda: ran.append("prune"))
     monkeypatch.setattr(cvrender, "forget_old", lambda: ran.append("cache"))
     monkeypatch.setattr(tasks, "catch_up", lambda: ran.append("catch up"))
-    copies = iter(["a new day's copy", None, None, None])
-    monkeypatch.setattr(history, "daily_copy", lambda: next(copies, None))
+    monkeypatch.setattr(history, "snapshot_when_due", lambda: None)  # however often snapshots are taken
 
-    async def a_scheduler_round():  # the scheduler itself, as it runs on a server for weeks
+    async def a_scheduler_round(until: int):  # the scheduler itself, as it runs on a server for weeks
         stop = asyncio.Event()
         loop = asyncio.create_task(tasks.scheduler_loop(stop))
         for _ in range(200):
             await asyncio.sleep(0.05)
-            if len(ran) == 3:
+            if len(ran) == until:
                 break
         stop.set()
         await asyncio.wait_for(loop, 10)
 
-    asyncio.run(a_scheduler_round())
-    assert ran == ["prune", "cache", "catch up"], "with the day's copy of the database, and only then"
+    asyncio.run(a_scheduler_round(3))
+    assert ran == ["prune", "cache", "catch up"]
+    monkeypatch.setattr(tasks, "queue_due", lambda: ran.append("another round"))
+    asyncio.run(a_scheduler_round(4))
+    assert ran[3:] == ["another round"], "once a day"
+    settings.update("state", {"last_tidy": "2026-01-01"})
+    asyncio.run(a_scheduler_round(8))
+    assert ran[4:] == ["another round", "prune", "cache", "catch up"], "and again the next day"
 
 
 def test_typeset_cvs_nobody_looked_at_for_a_month_are_forgotten(fake):
@@ -239,7 +244,7 @@ def test_a_leftover_from_an_interrupted_model_call_is_removed_but_not_one_in_use
     assert not stale.exists() and live.exists()
 
 
-# --- History, the backup, the daily copy ----------------------------------------------------------------------------
+# --- History, the backup, the snapshots ------------------------------------------------------------------------------
 
 def test_undo_never_puts_a_deleted_thing_back_over_something_else(fake):
     from career_agent import todos
@@ -271,17 +276,17 @@ def test_the_backup_holds_the_agent_folder(fake, tmp_path):
         assert "Agents/Career Agent/profile.md" in z.namelist() and "Agents/" in z.read("README.txt").decode()
 
 
-def test_the_daily_copy_is_yours_alone_and_takes_its_side_files_along(fake):
-    made = history.daily_copy()
+def test_a_snapshot_is_yours_alone_and_takes_its_side_files_along(fake):
+    made = history.snapshot_when_due()
     assert made and oct(os.stat(made).st_mode & 0o777) == "0o600"
     folder = config.DATA_DIR / "snapshots"
     for n in range(1, 9):
         (folder / f"career-2020-01-0{n}.db").write_bytes(b"")
     (folder / "career-2020-01-01.db-wal").write_bytes(b"")
     (folder / "career-2020-01-01.db-shm").write_bytes(b"")
-    history.daily_copy()
+    history.snapshot_when_due()
     left = sorted(p.name for p in folder.iterdir())
-    assert len([n for n in left if n.endswith(".db")]) == history.KEEP_DAILY_COPIES
+    assert len([n for n in left if n.endswith(".db")]) == settings.DEFAULTS["snapshots"]["keep"]
     assert not [n for n in left if n.endswith(("-wal", "-shm"))], "an old copy's side files go with it"
 
 
